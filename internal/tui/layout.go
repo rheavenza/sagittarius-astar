@@ -84,11 +84,11 @@ func (m Model) inputView() string {
 	case stateStreaming:
 		label := "streaming…"
 		if m.cancelling {
-			label = "cancelling…"
+			return m.idleBox(m.spinner.View() + " " + lipgloss.NewStyle().Foreground(colorSubtext).Render("cancelling…"))
 		} else if m.isDeliberating {
 			label = "thinking…"
 		}
-		return m.idleBox(m.spinner.View() + " " + lipgloss.NewStyle().Foreground(colorSubtext).Render(label+"  (Ctrl+C to cancel · Shift+Tab mode)"))
+		return m.turnInputBox(m.spinner.View() + " " + lipgloss.NewStyle().Foreground(colorSubtext).Render(label+"  (Ctrl+C to cancel · Shift+Tab mode)"))
 	case stateConfirmingCmd, stateConfirmingWrite, stateConfirmingTool, stateInputSudoPassword,
 		stateExecutingTool, stateRuntimeInput:
 		return m.viewTurnInput()

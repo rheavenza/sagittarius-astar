@@ -123,6 +123,7 @@ type Model struct {
 	expandOutput       bool           // Ctrl+O: show long command output in full
 	pendingMode        *agent.Mode    // mid-turn Shift+Tab waiting to apply (modeswitch.go)
 	modeSeq            int
+	queued             string // type-ahead message sent when the turn ends (typeahead.go)
 
 	// Layout
 	width             int
@@ -163,7 +164,7 @@ type Model struct {
 func NewModel(ag *agent.Agent, activeSession *session.Session, defaultSystemPrompt string, appVersion string, providerName string, modelName string, personaName string) (*Model, error) {
 	// Text area
 	ta := textarea.New()
-	ta.Placeholder = "Ask anything… (Enter to send, Shift+Enter for newline, /help for commands)"
+	ta.Placeholder = idlePlaceholder
 	ta.Focus()
 	ta.CharLimit = 8000
 	ta.SetHeight(3)
