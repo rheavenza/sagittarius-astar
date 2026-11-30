@@ -25,7 +25,7 @@ Instructions for AI agents (aig itself, Claude Code, Codex, …) working on this
 ## Rules & quirks
 - **Reasoning Prefix (`\x00`)**: Providers prefix native reasoning tokens with a null byte; `agent.stream` turns them into `TokenEvent{Reasoning: true}`. Keep the prefix in providers.
 - **MCP Server Graces**: When adding or managing MCP servers, ensure `Registry.Shutdown()` is called *before* `Manager.Shutdown()` to drain pending requests safely before closing the pipes.
-- **History ownership**: during a turn the agent owns the conversation; the TUI appends each `MessageEvent.Msg` to `m.history` in order and must not modify history while `m.events != nil`.
+- **History ownership**: during a turn the agent owns the conversation; the TUI appends each `MessageEvent.Msg` to `m.history` in order and must not modify history while `m.events != nil`. Type-ahead (`tui/typeahead.go`) only stores the next message in `m.queued`; `finishTurn` submits it after the turn ends.
 - **Bubble Tea copies the Model by value**: keep `strings.Builder` / splitters behind pointers (`*streamState`).
 - **stdin for commands**: never hand `os/exec` a non-`*os.File` reader that stays open — use `sandbox.ExecuteWithStdin`, which wires an OS pipe (`attachStdin`).
 - **Checkpoints**: `agent.turn.ensureCheckpoint` runs once per turn right before the first mutation (after approval). Any new mutating tool must call it. Git snapshots must never touch the user's index: always use `GIT_INDEX_FILE` with a temp copy (`gitRepo.tempIndex`).

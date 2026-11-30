@@ -83,7 +83,8 @@ func (m *Model) startTurn() tea.Cmd {
 	m.events = m.agent.Run(ctx, m.history)
 	m.stream = newStreamState()
 	m.appState = stateStreaming
-	m.textarea.Blur()
+	m.textarea.Placeholder = turnPlaceholder // the input stays usable (type-ahead)
+	m.textarea.Focus()
 	m.refreshViewportStreaming()
 	return tea.Batch(waitForEvent(m.turnID, m.events), m.spinner.Tick)
 }
@@ -95,6 +96,7 @@ func (m *Model) cancelRunningTurn() {
 	}
 	m.cancelling = true
 	m.cancelTurn()
+	m.unqueue() // a cancelled turn doesn't send the queued message
 	if m.approval != nil {
 		m.approval = nil
 	}
@@ -275,12 +277,33 @@ func (m Model) finishTurn(ev agent.DoneEvent) (Model, tea.Cmd) {
 		titleCmd = m.generateSessionTitleCmd()
 	}
 	m.resetToInput()
+
+	// Type-ahead: send the queued message now, unless the turn failed or was
+	// cancelled — then it waits in the input.
+	if q := m.queued; q != "" {
+		m.queued = ""
+		if ev.Err != nil || ev.Aborted {
+			m.queued = q
+			m.unqueue()
+			m.appendOutput(lipgloss.NewStyle().Foreground(colorSubtext).Render("  Your queued message is back in the input (not sent)."))
+			m.refreshViewport()
+		} else {
+			cur := m.textarea.Value()
+			if strings.TrimSpace(cur) != "" {
+				q += "\n" + cur // keep what was typed after queueing
+			}
+			m.textarea.SetValue(q)
+			nm, cmd := m.update(tea.KeyMsg{Type: tea.KeyEnter})
+			return nm, tea.Batch(titleCmd, cmd)
+		}
+	}
 	return m, titleCmd
 }
 
 // resetToInput returns to the prompt.
 func (m *Model) resetToInput() {
 	m.appState = stateInput
+	m.textarea.Placeholder = idlePlaceholder
 	m.cmdTextarea.Blur()
 	m.sudoTextInput.Blur()
 	m.runtimeInput.Blur()
@@ -500,15 +523,18 @@ func (m Model) handleTurnKey(msg tea.KeyMsg) (Model, tea.Cmd) {
 
 	switch m.appState {
 	case stateStreaming:
-		return m, nil
+		_, cmd := m.typeAheadKey(msg)
+		return m, cmd
 
 	case stateExecutingTool:
 		if msg.Type == tea.KeyCtrlI && m.stdin != nil {
 			m.appState = stateRuntimeInput
 			m.runtimeInput.Reset()
 			m.runtimeInput.Focus()
+			return m, nil
 		}
-		return m, nil
+		_, cmd := m.typeAheadKey(msg)
+		return m, cmd
 
 	case stateRuntimeInput:
 		switch msg.Type {
@@ -594,6 +620,7 @@ func (m *Model) answer(reply func(*agent.ApprovalRequest), note string) {
 	}
 	m.cmdTextarea.Blur()
 	m.sudoTextInput.Blur()
+	m.textarea.Focus()
 	m.appState = stateExecutingTool
 	m.execStart = time.Now()
 	if note != "" {
@@ -662,7 +689,7 @@ func (m Model) viewTurnInput() string {
 			return m.idleBox(m.spinner.View() + " " + hint.Render("cancelling…"))
 		}
 		if m.currentTool == nil {
-			return m.idleBox(m.spinner.View() + " " + hint.Render("working…"))
+			return m.turnInputBox(m.spinner.View() + " " + hint.Render("working…  (Ctrl+C to cancel · Shift+Tab mode)"))
 		}
 		icon, desc := "⚙", "executing tool: "+m.currentTool.Call.Name+"…"
 		if m.currentTool.Call.Name == "run_command" {
@@ -677,9 +704,7 @@ func (m Model) viewTurnInput() string {
 		if m.stdin != nil {
 			keys = "Ctrl+I to send stdin · " + keys
 		}
-		return m.idleBox(lipgloss.JoinVertical(lipgloss.Left,
-			fmt.Sprintf("%s %s %s (elapsed: %.1fs)", m.spinner.View(), icon, desc, elapsed),
-			hint.Render(keys)))
+		return m.turnInputBox(fmt.Sprintf("%s %s %s (elapsed: %.1fs)  ", m.spinner.View(), icon, desc, elapsed) + hint.Render(keys))
 	}
 	return ""
 }
