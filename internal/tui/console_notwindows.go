@@ -2,5 +2,8 @@
 
 package tui
 
-// enableWindowsQuickEdit is a no-op on non-Windows platforms.
-func enableWindowsQuickEdit() {}
+// setQuickEdit is a no-op outside Windows.
+func setQuickEdit(bool) {}
+
+// classicConsole is only meaningful on Windows.
+func classicConsole() bool { return false }

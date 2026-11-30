@@ -123,7 +123,12 @@ type Model struct {
 	expandOutput       bool           // Ctrl+O: show long command output in full
 	pendingMode        *agent.Mode    // mid-turn Shift+Tab waiting to apply (modeswitch.go)
 	modeSeq            int
-	queued             string // type-ahead message sent when the turn ends (typeahead.go)
+	queued             string         // type-ahead message sent when the turn ends (typeahead.go)
+	mouseSelect        bool           // mouse mode "select" (mouse.go)
+	theme              string         // "dark" or "light" (styles.go)
+	notices            []string       // shown above the conversation, survive re-renders
+	stats              *turnStats     // per-turn footer (footer.go)
+	footers            map[int]string // footer by len(history) at the end of its turn
 
 	// Layout
 	width             int
@@ -154,14 +159,20 @@ type Model struct {
 	// App version string
 	appVersion string
 
-	// showHelp displays the keybind/command overlay.
-	showHelp bool
+	// showHelp displays the help panel over the conversation (help.go).
+	showHelp   bool
+	helpFilter string
+	helpOffset int
 }
 
 // NewModel constructs a new TUI model wired to the given LLM provider and session.
 // registry may be nil when no MCP servers are configured; all features work identically.
 // NewModel constructs the TUI around an agent and the active session.
 func NewModel(ag *agent.Agent, activeSession *session.Session, defaultSystemPrompt string, appVersion string, providerName string, modelName string, personaName string) (*Model, error) {
+	fileCfg := config.LoadFileConfig()
+	theme := themeName(fileCfg.Theme)
+	applyTheme(theme)
+
 	// Text area
 	ta := textarea.New()
 	ta.Placeholder = idlePlaceholder
@@ -227,8 +238,15 @@ func NewModel(ag *agent.Agent, activeSession *session.Session, defaultSystemProm
 		activeProvider:      providerName,
 		activeModel:         modelName,
 		activePersona:       personaName,
-		fileConfig:          config.LoadFileConfig(),
+		fileConfig:          fileCfg,
+		theme:               theme,
+		stats:               &turnStats{},
 		prompts:             loadPromptHistory(promptHistoryPath()),
+	}
+	m.mouseSelect = MouseSelect(m.fileConfig.Mouse)
+	if classicConsole() {
+		m.notices = append(m.notices, "Tip: this is the classic Windows console, which can't draw emoji and some colors. "+
+			"Windows Terminal renders aig properly (winget install Microsoft.WindowsTerminal).")
 	}
 	m.updateTokenEstimate()
 
@@ -239,7 +257,9 @@ func NewModel(ag *agent.Agent, activeSession *session.Session, defaultSystemProm
 
 // Init satisfies tea.Model.
 func (m Model) Init() tea.Cmd {
-	enableWindowsQuickEdit()
+	if m.mouseSelect {
+		return mouseCmd(true)
+	}
 	return nil
 }
 
@@ -263,6 +283,9 @@ func (m Model) update(msg tea.Msg) (Model, tea.Cmd) {
 		m.height = msg.Height
 		m.recalculateDimensions()
 		m.loadHistory(m.history, true) // preserve scroll position on resize
+
+	case quickEditMsg:
+		return m, nil
 
 	case modeApplyMsg:
 		if msg.seq == m.modeSeq {
@@ -290,6 +313,9 @@ func (m Model) update(msg tea.Msg) (Model, tea.Cmd) {
 
 	// ── Keyboard input ─────────────────────────────────────────────────────
 	case tea.KeyMsg:
+		if m.showHelp {
+			return m.handleHelpKey(msg)
+		}
 		switch m.appState {
 		case stateInput:
 			if msg.Type != tea.KeyTab {
@@ -334,6 +360,8 @@ func (m Model) update(msg tea.Msg) (Model, tea.Cmd) {
 						"/map",
 						"/mode",
 						"/model",
+						"/mouse",
+						"/theme",
 						"/models",
 						"/new",
 						"/persona",
@@ -398,8 +426,49 @@ func (m Model) update(msg tea.Msg) (Model, tea.Cmd) {
 							m.history = nil
 						}
 						m.titleGenerated = false
+						m.footers = nil
 						m.saveSession()
 						m.refreshViewport()
+						break
+					}
+
+					// Color theme
+					if input == "/theme" || strings.HasPrefix(input, "/theme ") {
+						arg := strings.ToLower(strings.TrimSpace(strings.TrimPrefix(input, "/theme")))
+						if arg != "dark" && arg != "light" && arg != "auto" {
+							m.appendOutput(lipgloss.NewStyle().Foreground(colorSubtext).Render(
+								"Theme is " + m.theme + ". Use /theme dark | light | auto (set \"theme\" in the config to keep it)."))
+							m.refreshViewport()
+							break
+						}
+						m.setTheme(themeName(arg))
+						m.appendOutput(lipgloss.NewStyle().Foreground(colorSubtext).Render("🎨 Theme: " + m.theme))
+						m.refreshViewport()
+						break
+					}
+
+					// Mouse mode: native selection vs wheel scrolling
+					if input == "/mouse" || strings.HasPrefix(input, "/mouse ") {
+						arg := strings.ToLower(strings.TrimSpace(strings.TrimPrefix(input, "/mouse")))
+						sub := lipgloss.NewStyle().Foreground(colorSubtext)
+						switch arg {
+						case "select", "scroll":
+							m.mouseSelect = arg == "select"
+							if m.mouseSelect {
+								m.appendOutput(sub.Render("🖱 Mouse: select — drag to select text; scroll with PgUp/PgDn. Set \"mouse\": \"select\" in the config to keep it."))
+							} else {
+								m.appendOutput(sub.Render("🖱 Mouse: scroll — the wheel scrolls; hold Shift to select text."))
+							}
+							m.refreshViewport()
+							return m, mouseCmd(m.mouseSelect)
+						default:
+							cur := "scroll"
+							if m.mouseSelect {
+								cur = "select"
+							}
+							m.appendOutput(sub.Render("Mouse mode is " + cur + ". Use /mouse select (native text selection) or /mouse scroll (wheel scrolling)."))
+							m.refreshViewport()
+						}
 						break
 					}
 
@@ -416,44 +485,7 @@ func (m Model) update(msg tea.Msg) (Model, tea.Cmd) {
 
 					// Help manual
 					if input == "/help" || input == "/?" {
-						m.appendOutput(lipgloss.NewStyle().Foreground(colorAccent).Bold(true).Render("Commands:"))
-						m.appendOutput("  /history           List all saved conversations")
-						m.appendOutput("  /load <id>         Resume a conversation by its ID")
-						m.appendOutput("  /save <name>       Give the current conversation a friendly name")
-						m.appendOutput("  /delete <id>       Permanently delete a saved conversation")
-						m.appendOutput("  /map [dir]         Inject workspace tree into context")
-						m.appendOutput("  /new               Start a fresh conversation thread")
-						m.appendOutput("  /clear             Clear display output (keeps system prompt)")
-						m.appendOutput("  /model             List available models for current provider")
-						m.appendOutput("  /model <id>        Switch active model (keeps history)")
-						m.appendOutput("  /models [filter]   Pick from the provider's live model list (NIM), filtered")
-						m.appendOutput("  /provider          List available providers")
-						m.appendOutput("  /provider <name>   Switch active provider (keeps history)")
-						m.appendOutput("  /persona           List available personas")
-						m.appendOutput("  /persona <name>    Switch system prompt persona")
-						m.appendOutput("  /mode [ask|edits|auto|plan]  Permission mode (Shift+Tab cycles)")
-						m.appendOutput("  /approve-tools on|off        Shortcut for /mode auto | /mode ask")
-						m.appendOutput("  /undo, /redo       Revert / re-apply the agent's last turn of file changes")
-						m.appendOutput("  /diff              Show all changes since the session's first checkpoint")
-						m.appendOutput("  /checkpoints       List workspace checkpoints")
-						m.appendOutput("  /plan [task]       Plan mode: read-only investigation, then a plan (/plan off to exit)")
-						m.appendOutput("  /go                Approve the plan and implement it")
-						m.appendOutput("  /summarize [go|stop|show]  Cached project summary (preview cost, run, cancel, view)")
-						m.appendOutput("  /compact           Summarize the conversation so far to free context (automatic at ~80%)")
-						m.appendOutput("  /copy [code]       Copy the last answer (or its last code block) to the clipboard")
-						m.appendOutput("  /quit, /q          Exit the application")
-						m.appendOutput(lipgloss.NewStyle().Foreground(colorAccent).Bold(true).Render("Keyboard shortcuts:"))
-						m.appendOutput("  Enter              Send message")
-						m.appendOutput("  Shift+Enter        Insert newline")
-						m.appendOutput("  ↑ / ↓              Recall earlier prompts (single-line input)")
-						m.appendOutput("  Ctrl+C             Cancel the running turn / quit")
-						m.appendOutput("  Shift+Tab          Cycle permission mode: ask → accept edits → auto → plan")
-						m.appendOutput("  PgUp/PgDn, wheel   Scroll the conversation (Ctrl+Home / Ctrl+End: top / bottom)")
-						m.appendOutput("  Ctrl+O             Expand / collapse long command output")
-						m.appendOutput("  Ctrl+L             Clear viewport")
-						m.appendOutput("  ?                  Toggle this help overlay")
-						m.appendOutput("  @path, @path:10-40  Attach a file, line range or directory (Tab completes)")
-						m.refreshViewport()
+						m.openHelp()
 						break
 					}
 
@@ -535,6 +567,7 @@ func (m Model) update(msg tea.Msg) (Model, tea.Cmd) {
 						m.outputLines = nil
 						m.syncCheckpointSession()
 						m.agent.ResetAllowedTools()
+						m.footers = nil
 						m.saveSession()
 						m.appendOutput(lipgloss.NewStyle().Foreground(colorGreen).Render("Started fresh session: " + m.activeSession.ID))
 						m.refreshViewport()
@@ -626,6 +659,7 @@ func (m Model) update(msg tea.Msg) (Model, tea.Cmd) {
 							m.activeSession = s
 							m.syncCheckpointSession()
 							m.agent.ResetAllowedTools()
+							m.footers = nil
 							m.loadHistory(s.History, false)
 							m.titleGenerated = false
 							m.appendOutput(lipgloss.NewStyle().Foreground(colorGreen).Render("Loaded session: " + s.ID))
@@ -829,6 +863,7 @@ func (m Model) update(msg tea.Msg) (Model, tea.Cmd) {
 					m.history = nil
 				}
 				m.titleGenerated = false
+				m.footers = nil
 				m.saveSession()
 				m.refreshViewport()
 				return m, nil
@@ -863,16 +898,7 @@ func (m Model) update(msg tea.Msg) (Model, tea.Cmd) {
 
 			// '?' toggles the inline help overlay
 			if msg.String() == "?" && m.textarea.Value() == "" {
-				m.showHelp = !m.showHelp
-				if m.showHelp {
-					m.appendOutput(helpOverlay())
-				} else {
-					// Remove the last help block (trim until we hit a divider)
-					for len(m.outputLines) > 0 && !strings.HasPrefix(m.outputLines[len(m.outputLines)-1], "─") {
-						m.outputLines = m.outputLines[:len(m.outputLines)-1]
-					}
-				}
-				m.refreshViewport()
+				m.openHelp()
 				return m, nil
 			}
 
@@ -1046,6 +1072,7 @@ func (m Model) handleSelection(id string) (Model, tea.Cmd) {
 		m.activeSession = s
 		m.syncCheckpointSession()
 		m.agent.ResetAllowedTools()
+		m.footers = nil
 		if s.Provider != "" {
 			m.activeProvider = s.Provider
 		}
@@ -1191,8 +1218,14 @@ func cleanTitle(raw, query string) string {
 func (m *Model) loadHistory(history []llm.Message, keepScroll bool) {
 	m.outputLines = nil
 	m.history = history
+	for _, n := range m.notices {
+		m.outputLines = append(m.outputLines, lipgloss.NewStyle().Foreground(colorYellow).Render(n))
+	}
 
 	for i, msg := range m.history {
+		if f, ok := m.footers[i]; ok {
+			m.insertFooter(f)
+		}
 		if msg.Role == llm.RoleSystem {
 			if i == 0 {
 				// Initial system prompt is not rendered in output
@@ -1293,6 +1326,10 @@ func (m *Model) loadHistory(history []llm.Message, keepScroll bool) {
 				m.outputLines = append(m.outputLines, m.convDivider())
 			}
 		}
+	}
+
+	if f, ok := m.footers[len(m.history)]; ok {
+		m.insertFooter(f)
 	}
 
 	// Re-add in-flight turn state (streaming text, pending approval, …).
@@ -1409,57 +1446,10 @@ func (m *Model) appendOutput(line string) {
 	m.outputLines = append(m.outputLines, line)
 }
 
-// helpOverlay returns a formatted help block to append to outputLines.
-func helpOverlay() string {
-	header := lipgloss.NewStyle().Foreground(colorAccent).Bold(true).Render("❓ Keyboard Shortcuts & Commands")
-	lines := []string{
-		header,
-		lipgloss.NewStyle().Foreground(colorAccent).Render("  Shortcuts"),
-		"  Enter           Send message",
-		"  Shift+Enter     Insert newline",
-		"  ↑ / ↓           Recall earlier prompts",
-		"  Ctrl+C          Cancel the running turn / quit",
-		"  Ctrl+O          Expand / collapse long command output",
-		"  Ctrl+L          Clear viewport",
-		"  ?               Toggle this help",
-		lipgloss.NewStyle().Foreground(colorAccent).Render("  Session Commands"),
-		"  /history        List saved sessions",
-		"  /load <id>      Resume session",
-		"  /save <name>    Rename session",
-		"  /delete <id>    Delete session",
-		"  /map [dir]      Map workspace into context",
-		"  /new            Fresh session",
-		"  /clear          Clear viewport",
-		"  /quit           Exit",
-		lipgloss.NewStyle().Foreground(colorAccent).Render("  Runtime Switching"),
-		"  /model          List models for current provider",
-		"  /model <id>     Switch model (keeps history)",
-		"  /provider       List providers",
-		"  /provider <n>   Switch provider (keeps history)",
-		"  /persona        List personas",
-		"  /persona <n>    Switch system prompt persona",
-		lipgloss.NewStyle().Foreground(colorAccent).Render("  Agent Execution"),
-		"  Shift+Tab           Cycle mode: ask → accept edits → auto → plan",
-		"  /mode <m>           Set mode: ask | edits | auto | plan",
-		lipgloss.NewStyle().Foreground(colorAccent).Render("  Safety net"),
-		"  /undo, /redo        Revert / re-apply the last turn's changes",
-		"  /diff               Changes since the session's first checkpoint",
-		"  /checkpoints        List checkpoints",
-		"  /plan [task]        Plan mode (read-only), then /go to implement",
-		lipgloss.NewStyle().Foreground(colorAccent).Render("  Project index"),
-		"  /summarize          Preview; /summarize go builds the project summary",
-		"  /compact            Summarize older turns to free context",
-		"  /copy [code]        Copy the last answer / code block to the clipboard",
-		lipgloss.NewStyle().Foreground(colorAccent).Render("  Files"),
-		"  @path           Attach a file / dir (@f.go:10-40 a range); Tab completes",
-	}
-	return strings.Join(lines, "\n")
-}
-
 // newRenderer builds the markdown renderer; wrap 0 disables wrapping.
 func newRenderer(wrap int) (*glamour.TermRenderer, error) {
 	return glamour.NewTermRenderer(
-		glamour.WithStandardStyle("dark"),
+		glamour.WithStandardStyle(glamourStyle),
 		glamour.WithWordWrap(max(wrap, 0)),
 	)
 }

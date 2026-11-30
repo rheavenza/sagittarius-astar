@@ -163,7 +163,10 @@ Prerequisite for headless mode, subagents and proper tests.
   Long command/check output collapses to its last 15 lines (explore: first 15); Ctrl+O toggles.
 - ✅ Type-ahead: the input stays usable during a turn; Enter queues the message (sent when the
   turn ends normally), Esc takes it back to edit, Ctrl+C / a failed turn keep it unsent.
-- ⬜ Token/cost meter, session search.
+- ✅ Polish: help panel (`?`, filterable), markdown rendered while streaming, per-turn footer
+  (time, tools, tokens; session totals), light theme (`/theme`, `"theme"`), `/mouse select|scroll`
+  (native selection / working Quick Edit on Windows), classic-console tip.
+- ⬜ Cost meter (per-model prices), session search.
 - ⬜ Real isolation for commands (bubblewrap / Landlock / distrobox).
 - ⬜ Proper search API (SearXNG / Brave), HTML → markdown, parallel read-only tools.
 - ⬜ API keys in KWallet / libsecret; per-folder command allowlists.
