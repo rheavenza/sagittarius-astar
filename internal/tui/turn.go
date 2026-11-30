@@ -162,7 +162,7 @@ func (m Model) handleAgentEvent(msg agentEventMsg) (Model, tea.Cmd) {
 			m.execTimeout = tools.MaxChecksTimeout
 		}
 		if ev.Write == nil { // writes are summarized when they finish
-			m.appendOutput(toolStartLine(ev))
+			m.appendOutput(m.toolStartLine(ev))
 		}
 		m.refreshViewport()
 		return m, tea.Batch(next, m.spinner.Tick)
@@ -324,7 +324,7 @@ func toolIcon(name string) string {
 	}
 }
 
-func toolStartLine(ev agent.ToolStartEvent) string {
+func (m Model) toolStartLine(ev agent.ToolStartEvent) string {
 	style := lipgloss.NewStyle().Foreground(colorYellow)
 	switch {
 	case ev.Call.Name == "run_command":
@@ -346,7 +346,7 @@ func toolStartLine(ev agent.ToolStartEvent) string {
 		path, _ := ev.Call.Args["path"].(string)
 		return style.Render("✍  Writing " + path + "…")
 	default:
-		return style.Render(fmt.Sprintf("%s Tool: %s", toolIcon(ev.Call.Name), ev.Call.Name))
+		return m.toolLine(ev.Call, ev.Auto)
 	}
 }
 
@@ -359,9 +359,11 @@ func (m *Model) renderToolResult(ev agent.ToolResultEvent) {
 		m.appendOutput(errorStyle.Render(fmt.Sprintf("✗ Tool %s failed", name)))
 		m.appendOutput(m.block(errorStyle, "  "+tools.TruncateUTF8(ev.Err.Error(), 2000)))
 	default:
-		m.appendOutput(lipgloss.NewStyle().Foreground(colorGreen).Render(fmt.Sprintf("✓ Tool %s done", name)))
+		if !quietResult(name) {
+			m.appendOutput(lipgloss.NewStyle().Foreground(colorGreen).Render(fmt.Sprintf("✓ Tool %s done", name)))
+		}
 		if name == "run_command" || name == "run_checks" || name == "explore" {
-			m.appendOutput(m.block(execResultStyle, ev.Result))
+			m.appendOutput(m.outputBlock(execResultStyle, name, ev.Result))
 		}
 		m.renderPostEditCheck(ev.Result)
 	}
@@ -428,7 +430,7 @@ func (m *Model) restoreTurnOutput() bool {
 		}
 	case stateExecutingTool, stateRuntimeInput:
 		if m.currentTool != nil {
-			m.appendOutput(toolStartLine(*m.currentTool))
+			m.appendOutput(m.toolStartLine(*m.currentTool))
 		}
 	}
 	return false
@@ -481,6 +483,13 @@ func (m *Model) refreshViewportStreaming() {
 func (m Model) handleTurnKey(msg tea.KeyMsg) (Model, tea.Cmd) {
 	if msg.Type == tea.KeyCtrlC {
 		m.cancelRunningTurn()
+		return m, nil
+	}
+	if msg.Type == tea.KeyShiftTab && m.appState != stateRuntimeInput {
+		return m, m.cycleModeDuringTurn()
+	}
+	if msg.Type == tea.KeyCtrlO && m.appState != stateRuntimeInput {
+		m.toggleExpandOutput()
 		return m, nil
 	}
 	if m.appState != stateRuntimeInput {

@@ -106,7 +106,8 @@ func (m Model) displayPath(p string) string {
 	if root == "" {
 		return p
 	}
-	if rel, err := filepath.Rel(root, p); err == nil && rel != "." && !strings.HasPrefix(rel, "..") {
+	rel, err := filepath.Rel(root, p)
+	if err == nil && (rel == "." || !strings.HasPrefix(rel, "..")) {
 		return filepath.ToSlash(rel)
 	}
 	return p
