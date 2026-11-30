@@ -1,6 +1,7 @@
 package tui
 
 import (
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -178,4 +179,72 @@ func TestCopyCommand(t *testing.T) {
 	d.submit("/copy")
 	d.runUntil("copied all", func(m Model) bool { return strings.HasPrefix(copied, "Here:") })
 	d.runUntil("note", func(m Model) bool { return strings.Contains(output(m), "📋 Copied last answer") })
+}
+
+func editTurn(t *testing.T, d *driver, lines int) string {
+	t.Helper()
+	target := filepath.Join(d.m.agentRootForTest(), "f.txt")
+	var old, repl []string
+	for i := 0; i < lines; i++ {
+		old = append(old, fmt.Sprintf("old %d", i))
+		repl = append(repl, fmt.Sprintf("new %d", i))
+	}
+	if err := os.WriteFile(target, []byte("top\n"+strings.Join(old, "\n")+"\nbottom\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	d.m.agent.SetProvider(&fakeProvider{replies: []scripted{
+		{calls: []llm.ToolCall{{ID: "e", Name: "edit_file", Args: map[string]any{
+			"path": target, "old_content": strings.Join(old, "\n"), "new_content": strings.Join(repl, "\n"),
+		}}}},
+		{tokens: []string{"done"}},
+	}})
+	d.submit("edit")
+	return target
+}
+
+func TestAutoAppliedEditShowsFileAndDiff(t *testing.T) {
+	d := newDriver(t, nil)
+	d.m.agent.SetMode(agent.ModeAcceptEdits)
+	editTurn(t, d, 6)
+	d.runUntil("idle", idle)
+	out := output(d.m)
+	for _, want := range []string{"✎ Edited f.txt (+6 −6) · auto", "- old 0", "+ new 1", "… 4 more lines (/diff for the full change)"} {
+		if !strings.Contains(out, want) {
+			t.Errorf("missing %q in:\n%s", want, out)
+		}
+	}
+	if strings.Contains(out, "Tool edit_file done") || strings.Contains(out, "+ new 5") {
+		t.Errorf("expected only the summary and a capped diff:\n%s", out)
+	}
+}
+
+func TestApprovedEditShowsSummaryOnly(t *testing.T) {
+	d := newDriver(t, nil)
+	editTurn(t, d, 1)
+	d.runUntil("approval", func(m Model) bool { return m.appState == stateConfirmingWrite })
+	d.send(runeKey('y'))
+	d.runUntil("idle", idle)
+	out := output(d.m)
+	if !strings.Contains(out, "✎ Edited f.txt (+1 −1)") || strings.Contains(out, "· auto") {
+		t.Errorf("summary wrong:\n%s", out)
+	}
+	// The diff appears once (in the approval preview), not again after.
+	if n := strings.Count(out, "+ new 0"); n != 1 {
+		t.Errorf("diff shown %d times:\n%s", n, out)
+	}
+}
+
+func TestAutoCreatedFileSummary(t *testing.T) {
+	d := newDriver(t, nil)
+	d.m.agent.SetMode(agent.ModeAcceptEdits)
+	target := filepath.Join(d.m.agentRootForTest(), "dir", "new.go")
+	d.m.agent.SetProvider(&fakeProvider{replies: []scripted{
+		{calls: []llm.ToolCall{{ID: "w", Name: "write_file", Args: map[string]any{"path": target, "content": "package x\n\nvar A = 1\n"}}}},
+		{tokens: []string{"done"}},
+	}})
+	d.submit("create")
+	d.runUntil("idle", idle)
+	if out := output(d.m); !strings.Contains(out, "💾 Created dir/new.go (3 lines) · auto") || !strings.Contains(out, "+ var A = 1") {
+		t.Errorf("create summary wrong:\n%s", out)
+	}
 }

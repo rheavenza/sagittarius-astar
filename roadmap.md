@@ -152,6 +152,8 @@ Prerequisite for headless mode, subagents and proper tests.
   `@path`, `@path:10-40`, `@dir/`, `@"quoted path"`; attached to the user
   message (100 KB/file, 400 KB/message); fuzzy Tab completion with a
   suggestion line; works in `aig -p` too; `/read(x)` still accepted.
+- ✅ Applied writes print `✎ Edited <rel path> (+a −d)`, plus a short colored diff when no
+  approval was asked (accept-edits / auto).
 - ✅ Approval UX: single-key answers (y/Enter, n/Esc, `a` = accept edits / always allow an
   MCP tool or public fetch for the session), colored diff preview with +/− counts.
 - ✅ ↑/↓ prompt history (persisted in `history.jsonl`, 500 entries); `/copy [code]` copies the

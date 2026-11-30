@@ -247,6 +247,9 @@ func (a *Agent) ResetAllowedTools() {
 	a.allowedTools = nil
 }
 
+// WorkspaceRoot returns the directory the agent treats as the workspace.
+func (a *Agent) WorkspaceRoot() string { return a.workspaceRoot }
+
 // AutoApprove reports whether the agent is in ModeAuto.
 func (a *Agent) AutoApprove() bool { return a.Mode() == ModeAuto }
 

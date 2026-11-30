@@ -1249,7 +1249,7 @@ func (m *Model) loadHistory(history []llm.Message, keepScroll bool) {
 						path, _ := call.Args["path"].(string)
 						icon := toolIcon(call.Name)
 						m.outputLines = append(m.outputLines, lipgloss.NewStyle().Foreground(colorYellow).Bold(true).Render(
-							fmt.Sprintf("%s %s: %s", icon, call.Name, path)))
+							fmt.Sprintf("%s %s: %s", icon, call.Name, m.displayPath(path))))
 					} else {
 						m.outputLines = append(m.outputLines, lipgloss.NewStyle().Foreground(colorYellow).Render(
 							fmt.Sprintf("⚙ Tool: %s", call.Name)))

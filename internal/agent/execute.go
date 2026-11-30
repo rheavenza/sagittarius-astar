@@ -187,7 +187,7 @@ func (t *turn) write(ctx context.Context, call llm.ToolCall) outcome {
 	if cp := t.a.checkpoints; cp != nil {
 		cp.RecordWrite(pw.Path, pw.Original, pw.Existed)
 	}
-	t.emit(ToolStartEvent{Call: call, Auto: auto})
+	t.emit(ToolStartEvent{Call: call, Auto: auto, Write: pw})
 	if err := tools.CommitWrite(*pw); err != nil {
 		return outcome{err: err}
 	}
