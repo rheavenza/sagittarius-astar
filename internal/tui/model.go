@@ -533,7 +533,7 @@ func (m Model) update(msg tea.Msg) (Model, tea.Cmd) {
 								Content: fmt.Sprintf("Workspace Map for '%s':\n```\n%s\n```", dir, tree),
 							})
 							m.saveSession()
-							m.appendOutput(lipgloss.NewStyle().Foreground(colorSubtext).Render(fmt.Sprintf("🗺️  Mapped workspace %s", dir)))
+							m.appendOutput(lipgloss.NewStyle().Foreground(colorSubtext).Render(fmt.Sprintf("🗺 Mapped workspace %s", dir)))
 						}
 						m.refreshViewport()
 						break
@@ -1151,7 +1151,7 @@ func (m *Model) loadHistory(history []llm.Message, keepScroll bool) {
 			// Command execution feedback from sandboxing
 			m.outputLines = append(m.outputLines,
 				systemLabelStyle.Render("⚙ System Context (Execution Feedback):"),
-				systemContentStyle.Render(msg.Content),
+				m.block(systemContentStyle, msg.Content),
 				m.convDivider(),
 			)
 			continue
@@ -1160,7 +1160,7 @@ func (m *Model) loadHistory(history []llm.Message, keepScroll bool) {
 		if msg.Role == llm.RoleUser && strings.HasPrefix(msg.Content, agent.CompactedPrefix) {
 			m.outputLines = append(m.outputLines,
 				systemLabelStyle.Render("📦 Earlier conversation (compacted)"),
-				lipgloss.NewStyle().Foreground(colorSubtext).Render(strings.TrimSpace(strings.TrimPrefix(msg.Content, agent.CompactedPrefix))),
+				lipgloss.NewStyle().Foreground(colorSubtext).Render(cleanText(strings.TrimSpace(strings.TrimPrefix(msg.Content, agent.CompactedPrefix)))),
 				m.convDivider(),
 			)
 			continue
@@ -1170,7 +1170,7 @@ func (m *Model) loadHistory(history []llm.Message, keepScroll bool) {
 			label := userLabelStyle.Render("You")
 			m.outputLines = append(m.outputLines,
 				label,
-				lipgloss.NewStyle().Foreground(colorText).Render(text),
+				lipgloss.NewStyle().Foreground(colorText).Render(cleanText(text)),
 			)
 			for _, p := range attached {
 				m.outputLines = append(m.outputLines, lipgloss.NewStyle().Foreground(colorSubtext).Render("📎 "+p))
@@ -1182,7 +1182,7 @@ func (m *Model) loadHistory(history []llm.Message, keepScroll bool) {
 				m.outputLines = append(m.outputLines, label)
 
 				if msg.ReasoningContent != "" {
-					m.outputLines = append(m.outputLines, thinkingStyle.Render(strings.TrimSpace(msg.ReasoningContent)))
+					m.outputLines = append(m.outputLines, m.block(thinkingStyle, strings.TrimSpace(msg.ReasoningContent)))
 				}
 
 				if msg.Content != "" {
@@ -1209,7 +1209,7 @@ func (m *Model) loadHistory(history []llm.Message, keepScroll bool) {
 					if call.Name == "run_command" {
 						command, _ := call.Args["command"].(string)
 						m.outputLines = append(m.outputLines, lipgloss.NewStyle().Foreground(colorYellow).Render(
-							fmt.Sprintf("⚙ Tool: run_command: %s", command)))
+							fmt.Sprintf("⚙ Tool: run_command: %s", cleanText(command))))
 					} else if tools.IsWriteTool(call.Name) {
 						path, _ := call.Args["path"].(string)
 						icon := toolIcon(call.Name)
@@ -1225,12 +1225,12 @@ func (m *Model) loadHistory(history []llm.Message, keepScroll bool) {
 			if strings.HasPrefix(msg.Content, "Error:") {
 				m.outputLines = append(m.outputLines, errorStyle.Render(fmt.Sprintf("✗ Tool %s failed", msg.ToolName)))
 				if msg.ToolName == "run_command" || msg.ToolName == "run_checks" || msg.ToolName == "explore" {
-					m.outputLines = append(m.outputLines, errorStyle.Render(msg.Content))
+					m.outputLines = append(m.outputLines, m.block(errorStyle, msg.Content))
 				}
 			} else {
 				m.outputLines = append(m.outputLines, lipgloss.NewStyle().Foreground(colorGreen).Render(fmt.Sprintf("✓ Tool %s done", msg.ToolName)))
 				if msg.ToolName == "run_command" || msg.ToolName == "run_checks" || msg.ToolName == "explore" {
-					m.outputLines = append(m.outputLines, execResultStyle.Render(msg.Content))
+					m.outputLines = append(m.outputLines, m.block(execResultStyle, msg.Content))
 				}
 			}
 			// Add divider if next is a user message
@@ -1309,7 +1309,7 @@ func (m Model) submitPrompt(input string) Model {
 	label := userLabelStyle.Render("You")
 	m.outputLines = append(m.outputLines,
 		label,
-		lipgloss.NewStyle().Foreground(colorText).Render(input),
+		lipgloss.NewStyle().Foreground(colorText).Render(cleanText(input)),
 	)
 	for _, a := range atts {
 		if a.Err != nil {
@@ -1328,7 +1328,7 @@ func (m Model) submitPrompt(input string) Model {
 func (m *Model) refreshViewport() {
 	follow := m.stickBottom || m.viewport.AtBottom()
 	m.stickBottom = false
-	m.viewport.SetContent(strings.Join(m.outputLines, "\n"))
+	m.setViewportContent(strings.Join(m.outputLines, "\n"))
 	if follow {
 		m.viewport.GotoBottom()
 	}
@@ -1341,7 +1341,7 @@ func (m *Model) refreshViewport() {
 func (m *Model) refreshViewportKeepPosition() {
 	prevOffset := m.viewport.YOffset
 	content := strings.Join(m.outputLines, "\n")
-	m.viewport.SetContent(content)
+	m.setViewportContent(content)
 	// Clamp the offset so it doesn't exceed the new content length.
 	maxOffset := m.viewport.TotalLineCount() - m.viewport.VisibleLineCount()
 	if maxOffset < 0 {

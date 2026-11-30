@@ -293,7 +293,7 @@ func (m *Model) renderAssistant(msg llm.Message) {
 	}
 	m.outputLines = append(m.outputLines, assistantLabelStyle.Render("aig"))
 	if r := strings.TrimSpace(msg.ReasoningContent); r != "" {
-		m.outputLines = append(m.outputLines, thinkingStyle.Render(r))
+		m.outputLines = append(m.outputLines, m.block(thinkingStyle, r))
 	}
 	if msg.Content != "" {
 		rendered, err := m.renderer.Render(msg.Content)
@@ -313,7 +313,7 @@ func toolIcon(name string) string {
 		if name == "write_file" {
 			return "💾"
 		}
-		return "✏️ "
+		return "✎"
 	case strings.HasPrefix(name, "mcp__"):
 		return "🔌"
 	default:
@@ -354,11 +354,11 @@ func (m *Model) renderToolResult(ev agent.ToolResultEvent) {
 		m.appendOutput(confirmStyle.Render(fmt.Sprintf("✗ %s skipped: %s", name, ev.Result)))
 	case ev.Err != nil:
 		m.appendOutput(errorStyle.Render(fmt.Sprintf("✗ Tool %s failed", name)))
-		m.appendOutput(errorStyle.Render("  " + tools.TruncateUTF8(ev.Err.Error(), 2000)))
+		m.appendOutput(m.block(errorStyle, "  "+tools.TruncateUTF8(ev.Err.Error(), 2000)))
 	default:
 		m.appendOutput(lipgloss.NewStyle().Foreground(colorGreen).Render(fmt.Sprintf("✓ Tool %s done", name)))
 		if name == "run_command" || name == "run_checks" || name == "explore" {
-			m.appendOutput(execResultStyle.Render(ev.Result))
+			m.appendOutput(m.block(execResultStyle, ev.Result))
 		}
 		if i := strings.Index(ev.Result, "Post-edit check"); i >= 0 {
 			style := lipgloss.NewStyle().Foreground(colorSubtext)
@@ -391,19 +391,19 @@ func (m *Model) renderApproval(req *agent.ApprovalRequest) {
 		}
 		if pw.Diff != "" && pw.Diff != "(no changes)" {
 			m.appendOutput(hint.Render("Diff preview:"))
-			m.appendOutput(codeBlockStyle.Render(pw.Diff))
+			m.appendOutput(m.block(codeBlockStyle, pw.Diff))
 		} else {
 			preview := pw.Content
 			if len(preview) > 400 {
 				preview = tools.TruncateUTF8(preview, 400) + "\n…(truncated)"
 			}
 			m.appendOutput(hint.Render(fmt.Sprintf("Content preview (%d bytes):", len(pw.Content))))
-			m.appendOutput(codeBlockStyle.Render(preview))
+			m.appendOutput(m.block(codeBlockStyle, preview))
 		}
 	default:
 		m.appendOutput(confirmStyle.Render("⚠ " + req.Title))
 		if req.Call.Name == "run_checks" {
-			m.appendOutput(codeBlockStyle.Render(req.Command))
+			m.appendOutput(m.block(codeBlockStyle, req.Command))
 			m.appendOutput(hint.Render("Enter to run · Esc to skip · Ctrl+C to cancel the turn"))
 			return
 		}
@@ -412,7 +412,7 @@ func (m *Model) renderApproval(req *agent.ApprovalRequest) {
 		if len(argStr) < len(args) {
 			argStr += "\n…(truncated)"
 		}
-		m.appendOutput(codeBlockStyle.Render(argStr))
+		m.appendOutput(m.block(codeBlockStyle, argStr))
 		m.appendOutput(hint.Render("Enter to allow · Esc to deny · /approve-tools on to stop asking"))
 	}
 }
@@ -449,7 +449,7 @@ func (m *Model) refreshViewportStreaming() {
 		m.stream = s
 	}
 	if s.baseLen != len(m.outputLines) {
-		s.baseCache = strings.Join(m.outputLines, "\n")
+		s.baseCache = fitContent(strings.Join(m.outputLines, "\n"), m.viewport.Width)
 		s.baseLen = len(m.outputLines)
 	}
 
@@ -458,15 +458,18 @@ func (m *Model) refreshViewportStreaming() {
 	if s.baseCache != "" {
 		b.WriteString("\n")
 	}
-	b.WriteString(assistantLabelStyle.Render("aig"))
+	var live strings.Builder
+	live.WriteString(assistantLabelStyle.Render("aig"))
 	if r := strings.TrimRight(s.reasoning(), "\n"); r != "" {
-		b.WriteString("\n" + thinkingStyle.Render(r))
+		live.WriteString("\n" + m.block(thinkingStyle, r))
 	}
 	if c := strings.TrimRight(s.split.Content(), "\n"); c != "" {
-		b.WriteString("\n\n" + c)
+		live.WriteString("\n\n" + c)
 	} else if s.native.Len() == 0 && s.split.Reasoning() == "" {
-		b.WriteString(" " + spinnerStyle.Render("…"))
+		live.WriteString(" " + spinnerStyle.Render("…"))
 	}
+	// The committed part is already fitted (cached above); only fit the live part.
+	b.WriteString(fitContent(live.String(), m.viewport.Width))
 	follow := m.stickBottom || m.viewport.AtBottom()
 	m.stickBottom = false
 	m.viewport.SetContent(b.String())
@@ -648,7 +651,7 @@ func (m Model) viewTurnInput() string {
 			m.sudoTextInput.View()))
 	case stateRuntimeInput:
 		return m.activeBox(lipgloss.JoinVertical(lipgloss.Left,
-			hint.Render("⌨️  Type a line to send to the running process (Enter to send · Esc to return)"),
+			hint.Render("⌨ Type a line to send to the running process (Enter to send · Esc to return)"),
 			m.runtimeInput.View()))
 	case stateExecutingTool:
 		elapsed := time.Since(m.execStart).Seconds()
