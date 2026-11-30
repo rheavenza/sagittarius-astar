@@ -96,6 +96,13 @@ type FileConfig struct {
 	// PermissionMode is the startup mode: "ask" (default), "accept-edits",
 	// "auto" or "plan". Shift+Tab / /mode change it at runtime.
 	PermissionMode string `json:"permission_mode,omitempty"`
+	// Mouse is "scroll" (default: the wheel scrolls the conversation,
+	// selecting text needs Shift) or "select" (native text selection and
+	// Windows Quick Edit; scroll with PgUp/PgDn). /mouse changes it.
+	Mouse string `json:"mouse,omitempty"`
+	// Theme is "auto" (default: follows the terminal background), "dark"
+	// or "light". /theme changes it.
+	Theme string `json:"theme,omitempty"`
 	// RepoMapTokens sizes the repository map added to the system prompt in
 	// git repos: 0 = default (1024), negative = off.
 	RepoMapTokens int `json:"repo_map_tokens,omitempty"`

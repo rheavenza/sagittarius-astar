@@ -3,111 +3,93 @@ package tui
 
 import (
 	"fmt"
+	"strings"
 
 	"github.com/charmbracelet/lipgloss"
 )
 
+// palette is one color theme (Catppuccin Mocha / Latte).
+type palette struct {
+	base, surface, accent, green, red, yellow, subtext, text, overlay lipgloss.Color
+	glamour                                                           string // glamour standard style
+}
+
 var (
-	// Color palette — cohesive dark-mode aesthetic.
-	colorBase    = lipgloss.Color("#1e1e2e") // Catppuccin Mocha base
-	colorSurface = lipgloss.Color("#313244") // surface0
-	colorAccent  = lipgloss.Color("#cba6f7") // mauve
-	colorGreen   = lipgloss.Color("#a6e3a1") // green
-	colorRed     = lipgloss.Color("#f38ba8") // red
-	colorYellow  = lipgloss.Color("#f9e2af") // yellow
-	colorSubtext = lipgloss.Color("#6c7086") // subtext0
-	colorText    = lipgloss.Color("#cdd6f4") // text
-	colorOverlay = lipgloss.Color("#45475a") // overlay0
-
-	// promptStyle renders the "> " user-input prefix.
-	promptStyle = lipgloss.NewStyle().
-			Foreground(colorAccent).
-			Bold(true)
-
-	// userLabelStyle renders the "You" label.
-	userLabelStyle = lipgloss.NewStyle().
-			Foreground(colorAccent).
-			Bold(true).
-			PaddingRight(1)
-
-	// assistantLabelStyle renders the "aig" label.
-	assistantLabelStyle = lipgloss.NewStyle().
-				Foreground(colorGreen).
-				Bold(true).
-				PaddingRight(1)
-
-	// codeBlockStyle highlights a detected executable code block.
-	codeBlockStyle = lipgloss.NewStyle().
-			Border(lipgloss.RoundedBorder()).
-			BorderForeground(colorYellow).
-			Foreground(colorText).
-			Padding(0, 1)
-
-	// confirmStyle renders the execution confirmation prompt.
-	confirmStyle = lipgloss.NewStyle().
-			Foreground(colorYellow).
-			Bold(true).
-			PaddingLeft(2)
-
-	// errorStyle renders error messages.
-	errorStyle = lipgloss.NewStyle().
-			Foreground(colorRed).
-			Bold(true).
-			PaddingLeft(2)
-
-	// statusBarStyle renders the bottom status line.
-	statusBarStyle = lipgloss.NewStyle().
-			Background(colorSurface).
-			Foreground(colorSubtext).
-			PaddingLeft(2).
-			PaddingRight(2)
-
-	// spinnerStyle renders the streaming indicator.
-	spinnerStyle = lipgloss.NewStyle().
-			Foreground(colorAccent)
-
-	// dividerStyle renders the separator between turns.
-	dividerStyle = lipgloss.NewStyle().
-			Foreground(colorOverlay)
-
-	// execResultStyle renders the sandbox command output.
-	execResultStyle = lipgloss.NewStyle().
-			Border(lipgloss.NormalBorder(), false, false, false, true).
-			BorderForeground(colorGreen).
-			Foreground(colorText).
-			PaddingLeft(1)
-
-	// systemLabelStyle renders the system messages in history.
-	systemLabelStyle = lipgloss.NewStyle().
-				Foreground(colorSubtext).
-				Italic(true).
-				PaddingRight(1)
-
-	// systemContentStyle renders system message content in history.
-	systemContentStyle = lipgloss.NewStyle().
-				Foreground(colorSubtext).
-				Italic(true)
-
-	// thinkingStyle renders model internal reasoning blocks.
-	thinkingStyle = lipgloss.NewStyle().
-			Border(lipgloss.NormalBorder(), false, false, false, true).
-			BorderForeground(colorOverlay).
-			Foreground(colorSubtext).
-			Italic(true).
-			PaddingLeft(2)
-
-	// inputStyle wraps the text-input area.
-	inputStyle = lipgloss.NewStyle().
-			Border(lipgloss.RoundedBorder()).
-			BorderForeground(colorOverlay).
-			Padding(0, 1)
-
-	// inputActiveStyle renders the active input border.
-	inputActiveStyle = lipgloss.NewStyle().
-				Border(lipgloss.RoundedBorder()).
-				BorderForeground(colorAccent).
-				Padding(0, 1)
+	darkPalette = palette{
+		base: "#1e1e2e", surface: "#313244", accent: "#cba6f7", green: "#a6e3a1", red: "#f38ba8",
+		yellow: "#f9e2af", subtext: "#6c7086", text: "#cdd6f4", overlay: "#45475a", glamour: "dark",
+	}
+	lightPalette = palette{
+		base: "#eff1f5", surface: "#ccd0da", accent: "#8839ef", green: "#40a02b", red: "#d20f39",
+		yellow: "#df8e1d", subtext: "#6c6f85", text: "#4c4f69", overlay: "#9ca0b0", glamour: "light",
+	}
 )
+
+// Colors and styles of the active theme; applyTheme sets them.
+var (
+	colorBase, colorSurface, colorAccent, colorGreen, colorRed lipgloss.Color
+	colorYellow, colorSubtext, colorText, colorOverlay         lipgloss.Color
+	glamourStyle                                               string
+
+	promptStyle, userLabelStyle, assistantLabelStyle, codeBlockStyle lipgloss.Style
+	confirmStyle, errorStyle, statusBarStyle, spinnerStyle           lipgloss.Style
+	dividerStyle, execResultStyle, systemLabelStyle                  lipgloss.Style
+	systemContentStyle, thinkingStyle, inputStyle, inputActiveStyle  lipgloss.Style
+)
+
+func init() { setPalette(darkPalette) }
+
+// themeName resolves a theme setting ("auto", "dark", "light") to "dark"
+// or "light"; auto asks the terminal for its background color.
+func themeName(setting string) string {
+	switch strings.ToLower(strings.TrimSpace(setting)) {
+	case "light":
+		return "light"
+	case "dark":
+		return "dark"
+	}
+	if lipgloss.HasDarkBackground() {
+		return "dark"
+	}
+	return "light"
+}
+
+// applyTheme switches the palette ("dark" or "light"); callers re-render.
+func applyTheme(name string) {
+	if name == "light" {
+		setPalette(lightPalette)
+	} else {
+		setPalette(darkPalette)
+	}
+}
+
+func setPalette(p palette) {
+	colorBase, colorSurface, colorAccent, colorGreen, colorRed = p.base, p.surface, p.accent, p.green, p.red
+	colorYellow, colorSubtext, colorText, colorOverlay = p.yellow, p.subtext, p.text, p.overlay
+	glamourStyle = p.glamour
+
+	promptStyle = lipgloss.NewStyle().Foreground(colorAccent).Bold(true)
+	userLabelStyle = lipgloss.NewStyle().Foreground(colorAccent).Bold(true).PaddingRight(1)
+	assistantLabelStyle = lipgloss.NewStyle().Foreground(colorGreen).Bold(true).PaddingRight(1)
+	// codeBlockStyle frames previews (diffs, command, tool arguments).
+	codeBlockStyle = lipgloss.NewStyle().Border(lipgloss.RoundedBorder()).BorderForeground(colorYellow).
+		Foreground(colorText).Padding(0, 1)
+	confirmStyle = lipgloss.NewStyle().Foreground(colorYellow).Bold(true).PaddingLeft(2)
+	errorStyle = lipgloss.NewStyle().Foreground(colorRed).Bold(true).PaddingLeft(2)
+	statusBarStyle = lipgloss.NewStyle().Background(colorSurface).Foreground(colorSubtext).PaddingLeft(2).PaddingRight(2)
+	spinnerStyle = lipgloss.NewStyle().Foreground(colorAccent)
+	dividerStyle = lipgloss.NewStyle().Foreground(colorOverlay)
+	// execResultStyle renders command output with a left rule.
+	execResultStyle = lipgloss.NewStyle().Border(lipgloss.NormalBorder(), false, false, false, true).
+		BorderForeground(colorGreen).Foreground(colorText).PaddingLeft(1)
+	systemLabelStyle = lipgloss.NewStyle().Foreground(colorSubtext).Italic(true).PaddingRight(1)
+	systemContentStyle = lipgloss.NewStyle().Foreground(colorSubtext).Italic(true)
+	// thinkingStyle renders model reasoning.
+	thinkingStyle = lipgloss.NewStyle().Border(lipgloss.NormalBorder(), false, false, false, true).
+		BorderForeground(colorOverlay).Foreground(colorSubtext).Italic(true).PaddingLeft(2)
+	inputStyle = lipgloss.NewStyle().Border(lipgloss.RoundedBorder()).BorderForeground(colorOverlay).Padding(0, 1)
+	inputActiveStyle = lipgloss.NewStyle().Border(lipgloss.RoundedBorder()).BorderForeground(colorAccent).Padding(0, 1)
+}
 
 // headerBanner returns the styled ASCII art header shown on startup.
 func headerBanner(version string) string {
@@ -133,4 +115,16 @@ func divider(width int) string {
 		line += "─"
 	}
 	return dividerStyle.Render(line)
+}
+
+// setTheme switches the theme at runtime and re-renders everything that
+// captured colors (styles, markdown renderer, spinner, conversation).
+func (m *Model) setTheme(name string) {
+	m.theme = name
+	applyTheme(name)
+	m.spinner.Style = spinnerStyle
+	if r, err := newRenderer(m.viewport.Width - 4); err == nil {
+		m.renderer = r
+	}
+	m.loadHistory(m.history, true)
 }

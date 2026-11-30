@@ -47,6 +47,9 @@ type streamState struct {
 	native    strings.Builder // provider reasoning channel
 	baseLen   int             // len(outputLines) when baseCache was built
 	baseCache string
+
+	mdCut      int // streamed content rendered as markdown so far (streammd.go)
+	mdRendered string
 }
 
 func newStreamState() *streamState { return &streamState{baseLen: -1} }
@@ -82,6 +85,7 @@ func (m *Model) startTurn() tea.Cmd {
 	m.turnID++
 	m.events = m.agent.Run(ctx, m.history)
 	m.stream = newStreamState()
+	m.stats.begin()
 	m.appState = stateStreaming
 	m.textarea.Placeholder = turnPlaceholder // the input stays usable (type-ahead)
 	m.textarea.Focus()
@@ -150,6 +154,7 @@ func (m Model) handleAgentEvent(msg agentEventMsg) (Model, tea.Cmd) {
 		return m, next
 
 	case agent.ToolStartEvent:
+		m.stats.tools++
 		e := ev
 		m.currentTool = &e
 		m.stdin = ev.Stdin
@@ -212,6 +217,7 @@ func (m Model) handleAgentEvent(msg agentEventMsg) (Model, tea.Cmd) {
 		return m, next
 
 	case agent.UsageEvent:
+		m.stats.usage(ev)
 		m.ctxUsed = ev.Usage.InputTokens + ev.Usage.OutputTokens
 		m.ctxWindow = ev.Window
 		m.ctxReported = ev.Reported
@@ -221,6 +227,7 @@ func (m Model) handleAgentEvent(msg agentEventMsg) (Model, tea.Cmd) {
 		// Compaction: adopt the agent's history (it includes this turn's
 		// messages so far) and save it, so a crash can't resurrect the old one.
 		m.history = append([]llm.Message(nil), ev.History...)
+		m.footers = nil // positions changed
 		m.saveSession()
 		return m, next
 
@@ -265,6 +272,8 @@ func (m Model) finishTurn(ev agent.DoneEvent) (Model, tea.Cmd) {
 	case ev.Aborted:
 		m.appendOutput(errorStyle.Render("✗ Turn cancelled."))
 	}
+
+	m.addFooter()
 
 	if ev.Err == nil && !ev.Aborted && m.agent.PlanMode() {
 		m.appendOutput(lipgloss.NewStyle().Foreground(colorYellow).Render(
@@ -445,6 +454,7 @@ func (m *Model) restoreTurnOutput() bool {
 	switch m.appState {
 	case stateStreaming:
 		m.stream.baseLen = -1
+		m.stream.mdCut = -1 // re-render at the new width
 		m.refreshViewportStreaming()
 		return true
 	case stateConfirmingCmd, stateConfirmingWrite, stateConfirmingTool, stateInputSudoPassword:
@@ -486,7 +496,7 @@ func (m *Model) refreshViewportStreaming() {
 		live.WriteString("\n" + m.block(thinkingStyle, r))
 	}
 	if c := strings.TrimRight(s.split.Content(), "\n"); c != "" {
-		live.WriteString("\n\n" + c)
+		live.WriteString("\n\n" + m.liveMarkdown(s, c))
 	} else if s.native.Len() == 0 && s.split.Reasoning() == "" {
 		live.WriteString(" " + spinnerStyle.Render("…"))
 	}

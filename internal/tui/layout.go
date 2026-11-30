@@ -27,6 +27,9 @@ func (m Model) View() string {
 	}
 	header := m.headerView()
 	body := lipgloss.JoinHorizontal(lipgloss.Top, m.viewport.View(), scrollbarView(m.viewport))
+	if m.showHelp {
+		body = m.helpView()
+	}
 	frame := lipgloss.JoinVertical(lipgloss.Left, header, body, m.statusBar(), m.inputView())
 	return clampFrame(frame, m.height, lipgloss.Height(header))
 }
