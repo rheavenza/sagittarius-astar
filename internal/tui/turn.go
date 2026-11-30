@@ -485,6 +485,9 @@ func (m Model) handleTurnKey(msg tea.KeyMsg) (Model, tea.Cmd) {
 		m.cancelRunningTurn()
 		return m, nil
 	}
+	if msg.Type == tea.KeyShiftTab && m.appState != stateRuntimeInput {
+		return m, m.cycleModeDuringTurn()
+	}
 	if msg.Type == tea.KeyCtrlO && m.appState != stateRuntimeInput {
 		m.toggleExpandOutput()
 		return m, nil

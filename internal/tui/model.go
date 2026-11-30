@@ -121,6 +121,8 @@ type Model struct {
 	mentions           *mentionState
 	prompts            *promptHistory // ↑/↓ prompt recall
 	expandOutput       bool           // Ctrl+O: show long command output in full
+	pendingMode        *agent.Mode    // mid-turn Shift+Tab waiting to apply (modeswitch.go)
+	modeSeq            int
 
 	// Layout
 	width             int
@@ -260,6 +262,12 @@ func (m Model) update(msg tea.Msg) (Model, tea.Cmd) {
 		m.height = msg.Height
 		m.recalculateDimensions()
 		m.loadHistory(m.history, true) // preserve scroll position on resize
+
+	case modeApplyMsg:
+		if msg.seq == m.modeSeq {
+			m.applyPendingMode()
+		}
+		return m, nil
 
 	case copyDoneMsg:
 		if msg.err != nil {

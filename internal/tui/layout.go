@@ -88,7 +88,7 @@ func (m Model) inputView() string {
 		} else if m.isDeliberating {
 			label = "thinking…"
 		}
-		return m.idleBox(m.spinner.View() + " " + lipgloss.NewStyle().Foreground(colorSubtext).Render(label+"  (Ctrl+C to cancel)"))
+		return m.idleBox(m.spinner.View() + " " + lipgloss.NewStyle().Foreground(colorSubtext).Render(label+"  (Ctrl+C to cancel · Shift+Tab mode)"))
 	case stateConfirmingCmd, stateConfirmingWrite, stateConfirmingTool, stateInputSudoPassword,
 		stateExecutingTool, stateRuntimeInput:
 		return m.viewTurnInput()
@@ -191,13 +191,17 @@ func (m Model) modeBadge() string {
 	if m.agent.PlanMode() {
 		return lipgloss.NewStyle().Foreground(colorYellow).Bold(true).Render("📝 plan")
 	}
-	switch m.agent.Mode() {
-	case agent.ModeAcceptEdits:
-		return lipgloss.NewStyle().Foreground(colorGreen).Bold(true).Render("✎ accept edits")
-	case agent.ModeAuto:
-		return lipgloss.NewStyle().Foreground(colorYellow).Bold(true).Render("⚡ auto")
+	pending := ""
+	if m.pendingMode != nil {
+		pending = "…" // applies when Shift+Tab settles
 	}
-	return lipgloss.NewStyle().Foreground(colorSubtext).Render("ask")
+	switch m.shownMode() {
+	case agent.ModeAcceptEdits:
+		return lipgloss.NewStyle().Foreground(colorGreen).Bold(true).Render("✎ accept edits" + pending)
+	case agent.ModeAuto:
+		return lipgloss.NewStyle().Foreground(colorYellow).Bold(true).Render("⚡ auto" + pending)
+	}
+	return lipgloss.NewStyle().Foreground(colorSubtext).Render("ask" + pending)
 }
 
 // statusBar renders a single line; lower-priority items are dropped when
@@ -302,6 +306,8 @@ func (m Model) fitWidth(s string, w int) string {
 
 // cycleMode advances the permission mode: ask → accept edits → auto → plan → ask.
 func (m *Model) cycleMode() {
+	m.modeSeq++
+	m.applyPendingMode()
 	switch {
 	case m.agent.PlanMode():
 		m.agent.SetPlanMode(false)
