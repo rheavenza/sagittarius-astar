@@ -196,12 +196,8 @@ func (m Model) handleAgentEvent(msg agentEventMsg) (Model, tea.Cmd) {
 			m.sudoTextInput.Focus()
 		case agent.ApproveWrite:
 			m.appState = stateConfirmingWrite
-			m.cmdTextarea.SetValue("y")
-			m.cmdTextarea.Focus()
 		default:
 			m.appState = stateConfirmingTool
-			m.cmdTextarea.SetValue("y")
-			m.cmdTextarea.Focus()
 		}
 		m.refreshViewport()
 		return m, next
@@ -390,8 +386,8 @@ func (m *Model) renderApproval(req *agent.ApprovalRequest) {
 			m.appendOutput(hint.Render("  ℹ " + note))
 		}
 		if pw.Diff != "" && pw.Diff != "(no changes)" {
-			m.appendOutput(hint.Render("Diff preview:"))
-			m.appendOutput(m.block(codeBlockStyle, pw.Diff))
+			m.appendOutput(hint.Render("Diff preview" + diffStats(pw.Diff) + ":"))
+			m.appendOutput(m.diffBlock(pw.Diff))
 		} else {
 			preview := pw.Content
 			if len(preview) > 400 {
@@ -413,7 +409,7 @@ func (m *Model) renderApproval(req *agent.ApprovalRequest) {
 			argStr += "\n…(truncated)"
 		}
 		m.appendOutput(m.block(codeBlockStyle, argStr))
-		m.appendOutput(hint.Render("Enter to allow · Esc to deny · /approve-tools on to stop asking"))
+		m.appendOutput(hint.Render("/approve-tools on (auto mode) stops asking for every tool"))
 	}
 }
 
@@ -547,22 +543,19 @@ func (m Model) handleTurnKey(msg tea.KeyMsg) (Model, tea.Cmd) {
 		return m, cmd
 
 	case stateConfirmingWrite, stateConfirmingTool:
-		switch msg.Type {
-		case tea.KeyEsc:
+		// Single keys: y/Enter approve, n/Esc reject, a approve and stop
+		// asking (see canAllowAlways). Other keys are ignored.
+		switch k := strings.ToLower(msg.String()); {
+		case k == "esc" || k == "n":
 			m.answer(func(r *agent.ApprovalRequest) { r.Deny() }, "✗ Rejected.")
-			return m, nil
-		case tea.KeyEnter:
-			v := strings.ToLower(strings.TrimSpace(m.cmdTextarea.Value()))
-			if v == "y" || v == "yes" {
-				m.answer(func(r *agent.ApprovalRequest) { r.Approve("") }, "")
-			} else {
-				m.answer(func(r *agent.ApprovalRequest) { r.Deny() }, "✗ Rejected.")
+		case k == "enter" || k == "y":
+			m.answer(func(r *agent.ApprovalRequest) { r.Approve("") }, "")
+		case k == "a":
+			if note, ok := m.allowAlways(); ok {
+				m.answer(func(r *agent.ApprovalRequest) { r.Approve("") }, note)
 			}
-			return m, nil
 		}
-		var cmd tea.Cmd
-		m.cmdTextarea, cmd = m.cmdTextarea.Update(msg)
-		return m, cmd
+		return m, nil
 
 	case stateInputSudoPassword:
 		switch msg.Type {
@@ -639,12 +632,12 @@ func (m Model) viewTurnInput() string {
 			path = m.approval.Write.Path
 		}
 		return m.activeBox(lipgloss.JoinVertical(lipgloss.Left,
-			confirmStyle.Render(fmt.Sprintf("💾 Write to %s? Type 'y' and Enter to confirm, Esc to reject:", path)),
-			m.cmdTextarea.View()))
+			confirmStyle.Render(fmt.Sprintf("💾 Apply this change to %s?", path)),
+			m.approvalKeys("apply", "reject")))
 	case stateConfirmingTool:
 		return m.activeBox(lipgloss.JoinVertical(lipgloss.Left,
-			confirmStyle.Render("Allow this tool call? Type 'y' and Enter to allow, Esc to deny:"),
-			m.cmdTextarea.View()))
+			confirmStyle.Render("Allow this tool call?"),
+			m.approvalKeys("allow", "deny")))
 	case stateInputSudoPassword:
 		return m.activeBox(lipgloss.JoinVertical(lipgloss.Left,
 			confirmStyle.Render("🔒 This command requires sudo. Enter password (Esc to cancel):"),

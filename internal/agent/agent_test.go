@@ -744,3 +744,45 @@ func TestRunChecks(t *testing.T) {
 		}
 	})
 }
+
+// "Always allow" never covers private-network fetches or reads outside the
+// workspace, even if the tool name was allowed.
+func TestAllowToolKeepsAskingForPrivateFetchAndOutsideReads(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_, _ = w.Write([]byte("ok"))
+	}))
+	defer srv.Close()
+	outside := filepath.Join(t.TempDir(), "secret.txt")
+	if err := os.WriteFile(outside, []byte("s"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	p := &fakeProvider{replies: []reply{
+		{calls: []llm.ToolCall{
+			{ID: "1", Name: "web_fetch", Args: map[string]any{"url": srv.URL}},
+			{ID: "2", Name: "read_file", Args: map[string]any{"path": outside}},
+		}},
+		{tokens: []string{"ok"}},
+	}}
+	a := New(Options{Provider: p, WorkspaceRoot: t.TempDir()})
+	a.AllowTool("web_fetch")
+	a.AllowTool("read_file")
+	var asked []*ApprovalRequest
+	evs, msgs := collect(t, a.Run(context.Background(), user("go")), func(r *ApprovalRequest) {
+		asked = append(asked, r)
+		r.Deny()
+	})
+	done(t, evs)
+	assertAllCallsAnswered(t, msgs)
+	if len(asked) != 2 {
+		t.Fatalf("both calls should still ask, asked %d", len(asked))
+	}
+	for _, r := range asked {
+		if r.Allowable {
+			t.Errorf("%s must not offer always-allow", r.Call.Name)
+		}
+	}
+	a.ResetAllowedTools()
+	if a.ToolAllowed("web_fetch") {
+		t.Error("ResetAllowedTools kept web_fetch")
+	}
+}

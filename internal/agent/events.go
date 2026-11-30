@@ -129,6 +129,10 @@ type ApprovalRequest struct {
 	Command string              // ApproveCommand / ApproveSudoPassword
 	Write   *tools.PendingWrite // ApproveWrite
 	Risk    tools.Risk
+	// Allowable means the front-end may offer "always allow this tool"
+	// (Agent.AllowTool). Set only for MCP tools and web_fetch to public
+	// addresses.
+	Allowable bool
 
 	reply chan ApprovalReply
 	once  sync.Once

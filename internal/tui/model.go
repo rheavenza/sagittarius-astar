@@ -119,6 +119,7 @@ type Model struct {
 	autocompletePrefix string
 	autocompleteIdx    int
 	mentions           *mentionState
+	prompts            *promptHistory // ↑/↓ prompt recall
 
 	// Layout
 	width             int
@@ -223,6 +224,7 @@ func NewModel(ag *agent.Agent, activeSession *session.Session, defaultSystemProm
 		activeModel:         modelName,
 		activePersona:       personaName,
 		fileConfig:          config.LoadFileConfig(),
+		prompts:             loadPromptHistory(promptHistoryPath()),
 	}
 	m.updateTokenEstimate()
 
@@ -258,6 +260,16 @@ func (m Model) update(msg tea.Msg) (Model, tea.Cmd) {
 		m.recalculateDimensions()
 		m.loadHistory(m.history, true) // preserve scroll position on resize
 
+	case copyDoneMsg:
+		if msg.err != nil {
+			m.appendOutput(errorStyle.Render("✗ Copy failed: " + msg.err.Error()))
+		} else {
+			m.appendOutput(lipgloss.NewStyle().Foreground(colorGreen).Render(
+				fmt.Sprintf("📋 Copied %s (%d chars) to the %s", msg.what, msg.n, msg.via)))
+		}
+		m.refreshViewport()
+		return m, nil
+
 	// ── Spinner tick ───────────────────────────────────────────────────────
 	case spinner.TickMsg:
 		if m.appState == stateStreaming || m.appState == stateExecutingTool {
@@ -284,6 +296,11 @@ func (m Model) update(msg tea.Msg) (Model, tea.Cmd) {
 			case tea.KeyCtrlHome:
 				m.viewport.GotoTop()
 				return m, nil
+			case tea.KeyUp, tea.KeyDown:
+				if m.recallPrompt(msg.Type == tea.KeyUp) {
+					m.recalculateDimensions()
+					return m, nil
+				}
 			case tea.KeyTab:
 				if m.completeMention() {
 					m.recalculateDimensions()
@@ -296,6 +313,7 @@ func (m Model) update(msg tea.Msg) (Model, tea.Cmd) {
 						"/checkpoints",
 						"/clear",
 						"/compact",
+						"/copy",
 						"/diff",
 						"/go",
 						"/delete",
@@ -344,6 +362,7 @@ func (m Model) update(msg tea.Msg) (Model, tea.Cmd) {
 				if input == "" {
 					break
 				}
+				m.prompts.add(input)
 
 				if m.mentions != nil && len(m.mentions.sugg) > 0 {
 					m.mentions.sugg = nil
@@ -374,6 +393,17 @@ func (m Model) update(msg tea.Msg) (Model, tea.Cmd) {
 						break
 					}
 
+					// Copy the last answer / code block to the clipboard
+					if input == "/copy" || strings.HasPrefix(input, "/copy ") {
+						text, what, err := copyText(m.history, strings.TrimSpace(strings.TrimPrefix(input, "/copy")))
+						if err != nil {
+							m.appendOutput(errorStyle.Render("✗ " + err.Error()))
+							m.refreshViewport()
+							break
+						}
+						return m, copyCmd(text, what)
+					}
+
 					// Help manual
 					if input == "/help" || input == "/?" {
 						m.appendOutput(lipgloss.NewStyle().Foreground(colorAccent).Bold(true).Render("Commands:"))
@@ -400,10 +430,12 @@ func (m Model) update(msg tea.Msg) (Model, tea.Cmd) {
 						m.appendOutput("  /go                Approve the plan and implement it")
 						m.appendOutput("  /summarize [go|stop|show]  Cached project summary (preview cost, run, cancel, view)")
 						m.appendOutput("  /compact           Summarize the conversation so far to free context (automatic at ~80%)")
+						m.appendOutput("  /copy [code]       Copy the last answer (or its last code block) to the clipboard")
 						m.appendOutput("  /quit, /q          Exit the application")
 						m.appendOutput(lipgloss.NewStyle().Foreground(colorAccent).Bold(true).Render("Keyboard shortcuts:"))
 						m.appendOutput("  Enter              Send message")
 						m.appendOutput("  Shift+Enter        Insert newline")
+						m.appendOutput("  ↑ / ↓              Recall earlier prompts (single-line input)")
 						m.appendOutput("  Ctrl+C             Cancel the running turn / quit")
 						m.appendOutput("  Shift+Tab          Cycle permission mode: ask → accept edits → auto → plan")
 						m.appendOutput("  PgUp/PgDn, wheel   Scroll the conversation (Ctrl+Home / Ctrl+End: top / bottom)")
@@ -491,6 +523,7 @@ func (m Model) update(msg tea.Msg) (Model, tea.Cmd) {
 						m.titleGenerated = false
 						m.outputLines = nil
 						m.syncCheckpointSession()
+						m.agent.ResetAllowedTools()
 						m.saveSession()
 						m.appendOutput(lipgloss.NewStyle().Foreground(colorGreen).Render("Started fresh session: " + m.activeSession.ID))
 						m.refreshViewport()
@@ -581,6 +614,7 @@ func (m Model) update(msg tea.Msg) (Model, tea.Cmd) {
 						} else {
 							m.activeSession = s
 							m.syncCheckpointSession()
+							m.agent.ResetAllowedTools()
 							m.loadHistory(s.History, false)
 							m.titleGenerated = false
 							m.appendOutput(lipgloss.NewStyle().Foreground(colorGreen).Render("Loaded session: " + s.ID))
@@ -996,6 +1030,7 @@ func (m Model) handleSelection(id string) (Model, tea.Cmd) {
 		}
 		m.activeSession = s
 		m.syncCheckpointSession()
+		m.agent.ResetAllowedTools()
 		if s.Provider != "" {
 			m.activeProvider = s.Provider
 		}
@@ -1366,6 +1401,7 @@ func helpOverlay() string {
 		lipgloss.NewStyle().Foreground(colorAccent).Render("  Shortcuts"),
 		"  Enter           Send message",
 		"  Shift+Enter     Insert newline",
+		"  ↑ / ↓           Recall earlier prompts",
 		"  Ctrl+C          Cancel the running turn / quit",
 		"  Ctrl+L          Clear viewport",
 		"  ?               Toggle this help",
@@ -1396,6 +1432,7 @@ func helpOverlay() string {
 		lipgloss.NewStyle().Foreground(colorAccent).Render("  Project index"),
 		"  /summarize          Preview; /summarize go builds the project summary",
 		"  /compact            Summarize older turns to free context",
+		"  /copy [code]        Copy the last answer / code block to the clipboard",
 		lipgloss.NewStyle().Foreground(colorAccent).Render("  Files"),
 		"  @path           Attach a file / dir (@f.go:10-40 a range); Tab completes",
 	}

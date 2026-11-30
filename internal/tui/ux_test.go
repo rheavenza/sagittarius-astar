@@ -1,0 +1,181 @@
+package tui
+
+import (
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	tea "github.com/charmbracelet/bubbletea"
+	"github.com/charmbracelet/lipgloss"
+
+	"github.com/clitorhea/sagittarius-astar.git/internal/agent"
+	"github.com/clitorhea/sagittarius-astar.git/internal/llm"
+)
+
+func runeKey(r rune) tea.KeyMsg { return tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{r}} }
+
+func writeTurn(t *testing.T, d *driver, name string) string {
+	t.Helper()
+	target := filepath.Join(d.m.agentRootForTest(), name)
+	d.m.agent.SetProvider(&fakeProvider{replies: []scripted{
+		{calls: []llm.ToolCall{{ID: "w1", Name: "write_file", Args: map[string]any{"path": target, "content": "data\n"}}}},
+		{tokens: []string{"done"}},
+	}})
+	d.submit("write " + name)
+	d.runUntil("write approval", func(m Model) bool { return m.appState == stateConfirmingWrite })
+	return target
+}
+
+func TestApprovalSingleKeys(t *testing.T) {
+	d := newDriver(t, nil)
+
+	// Typing other keys does nothing; "n" rejects.
+	target := writeTurn(t, d, "n.txt")
+	d.send(runeKey('x'))
+	if d.m.appState != stateConfirmingWrite {
+		t.Fatal("an unrelated key answered the approval")
+	}
+	d.send(runeKey('n'))
+	d.runUntil("turn done", idle)
+	if _, err := os.Stat(target); err == nil {
+		t.Fatal("'n' applied the write")
+	}
+
+	// "y" applies.
+	target = writeTurn(t, d, "y.txt")
+	d.send(runeKey('y'))
+	d.runUntil("turn done", idle)
+	if _, err := os.Stat(target); err != nil {
+		t.Fatal("'y' did not apply the write")
+	}
+
+	// "a" applies and switches to accept-edits mode.
+	target = writeTurn(t, d, "a.txt")
+	if !strings.Contains(reANSI.ReplaceAllString(d.m.inputView(), ""), "accept all edits") {
+		t.Errorf("'a' hint missing in ask mode:\n%s", d.m.inputView())
+	}
+	d.send(runeKey('a'))
+	d.runUntil("turn done", idle)
+	if _, err := os.Stat(target); err != nil {
+		t.Fatal("'a' did not apply the write")
+	}
+	if d.m.agent.Mode() != agent.ModeAcceptEdits {
+		t.Fatalf("mode = %v, want accept-edits", d.m.agent.Mode())
+	}
+}
+
+func TestToolApprovalOffersAlwaysOnlyWhenAllowable(t *testing.T) {
+	d := newDriver(t, nil)
+	d.m.approval = &agent.ApprovalRequest{Kind: agent.ApproveTool, Call: llm.ToolCall{Name: "mcp__x__y"}, Allowable: true}
+	if l, ok := d.m.canAllowAlways(); !ok || !strings.Contains(l, "mcp__x__y") {
+		t.Errorf("allowable tool: %q %v", l, ok)
+	}
+	d.m.approval = &agent.ApprovalRequest{Kind: agent.ApproveTool, Call: llm.ToolCall{Name: "run_checks"}}
+	if _, ok := d.m.canAllowAlways(); ok {
+		t.Error("run_checks must not offer always-allow")
+	}
+	d.m.agent.SetMode(agent.ModeAcceptEdits)
+	d.m.approval = &agent.ApprovalRequest{Kind: agent.ApproveWrite}
+	if _, ok := d.m.canAllowAlways(); ok {
+		t.Error("an outside-workspace write in accept-edits mode must not offer 'a'")
+	}
+}
+
+func TestDiffBlockColorsAndFits(t *testing.T) {
+	d := newDriver(t, nil)
+	d.send(tea.WindowSizeMsg{Width: 50, Height: 30})
+	diff := "  ctx\n- " + strings.Repeat("old ", 30) + "\n+ new\r\n+ \tx"
+	out := d.m.diffBlock(diff)
+	for _, l := range strings.Split(out, "\n") {
+		if w := lipgloss.Width(l); w > d.m.viewport.Width {
+			t.Errorf("diff line %d wide > %d: %q", w, d.m.viewport.Width, l)
+		}
+		if strings.ContainsAny(l, "\r\t") {
+			t.Errorf("control char in %q", l)
+		}
+	}
+	if got := diffStats(diff); got != " (+2 −1)" {
+		t.Errorf("diffStats = %q", got)
+	}
+}
+
+func TestPromptHistoryRecall(t *testing.T) {
+	d := newDriver(t, &fakeProvider{replies: []scripted{{tokens: []string{"a"}}, {tokens: []string{"b"}}}})
+	d.submit("first")
+	d.runUntil("idle", idle)
+	d.submit("second")
+	d.runUntil("idle", idle)
+
+	d.m.textarea.SetValue("draft")
+	d.key(tea.KeyUp)
+	if v := d.m.textarea.Value(); v != "second" {
+		t.Fatalf("↑ = %q, want second", v)
+	}
+	d.key(tea.KeyUp)
+	d.key(tea.KeyUp) // already at the oldest: stays
+	if v := d.m.textarea.Value(); v != "first" {
+		t.Fatalf("↑↑ = %q, want first", v)
+	}
+	d.key(tea.KeyDown)
+	d.key(tea.KeyDown)
+	if v := d.m.textarea.Value(); v != "draft" {
+		t.Fatalf("↓ past newest = %q, want the draft back", v)
+	}
+
+	// A multi-line draft keeps ↑ for cursor movement.
+	d.m.textarea.SetValue("line1\nline2")
+	d.key(tea.KeyUp)
+	if v := d.m.textarea.Value(); v != "line1\nline2" {
+		t.Fatalf("↑ replaced a multi-line draft: %q", v)
+	}
+
+	// History persists for the next start.
+	h := loadPromptHistory(promptHistoryPath())
+	if len(h.entries) != 2 || h.entries[1] != "second" {
+		t.Fatalf("persisted history = %q", h.entries)
+	}
+}
+
+func TestPromptHistoryCapAndMultiline(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "h.jsonl")
+	h := loadPromptHistory(path)
+	h.add("multi\nline")
+	h.add("multi\nline") // consecutive duplicate
+	for i := 0; i < maxPromptHistory+5; i++ {
+		h.add(strings.Repeat("p", i%7+1) + string(rune('a'+i%26)))
+	}
+	got := loadPromptHistory(path)
+	if len(got.entries) != maxPromptHistory {
+		t.Fatalf("len = %d, want %d", len(got.entries), maxPromptHistory)
+	}
+	h2 := loadPromptHistory(filepath.Join(t.TempDir(), "x.jsonl"))
+	h2.add("multi\nline")
+	if e := loadPromptHistory(h2.path).entries; len(e) != 1 || e[0] != "multi\nline" {
+		t.Fatalf("multi-line entry = %q", e)
+	}
+}
+
+func TestCopyCommand(t *testing.T) {
+	var copied string
+	old := writeClipboard
+	writeClipboard = func(s string) (string, error) { copied = s; return "clipboard", nil }
+	defer func() { writeClipboard = old }()
+
+	d := newDriver(t, &fakeProvider{replies: []scripted{{tokens: []string{"Here:\n\n```go\nfmt.Println(1)\n```\n\nand\n\n```sh\nls -la\n```"}}}})
+	d.submit("/copy")
+	if !strings.Contains(output(d.m), "nothing to copy") {
+		t.Errorf("empty /copy: %s", output(d.m))
+	}
+	d.submit("hi")
+	d.runUntil("idle", idle)
+
+	d.submit("/copy code")
+	d.runUntil("copied", func(m Model) bool { return copied != "" })
+	if copied != "ls -la" {
+		t.Errorf("/copy code = %q", copied)
+	}
+	d.submit("/copy")
+	d.runUntil("copied all", func(m Model) bool { return strings.HasPrefix(copied, "Here:") })
+	d.runUntil("note", func(m Model) bool { return strings.Contains(output(m), "📋 Copied last answer") })
+}
