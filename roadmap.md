@@ -158,6 +158,9 @@ Prerequisite for headless mode, subagents and proper tests.
   MCP tool or public fetch for the session), colored diff preview with +/− counts.
 - ✅ ↑/↓ prompt history (persisted in `history.jsonl`, 500 entries); `/copy [code]` copies the
   last answer or its last code block (system clipboard, OSC 52 fallback).
+- ✅ One descriptive line per tool call (`📖 read internal/x.go:10-40`, `🔍 search "re" in dir`,
+  `🌐 fetch host/path`, `🔌 server › tool`); read-only tools dimmed, no "✓ done" for them.
+  Long command/check output collapses to its last 15 lines (explore: first 15); Ctrl+O toggles.
 - ⬜ Token/cost meter, session search.
 - ⬜ Real isolation for commands (bubblewrap / Landlock / distrobox).
 - ⬜ Proper search API (SearXNG / Brave), HTML → markdown, parallel read-only tools.

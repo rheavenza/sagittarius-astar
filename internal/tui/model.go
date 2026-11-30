@@ -120,6 +120,7 @@ type Model struct {
 	autocompleteIdx    int
 	mentions           *mentionState
 	prompts            *promptHistory // ↑/↓ prompt recall
+	expandOutput       bool           // Ctrl+O: show long command output in full
 
 	// Layout
 	width             int
@@ -439,6 +440,7 @@ func (m Model) update(msg tea.Msg) (Model, tea.Cmd) {
 						m.appendOutput("  Ctrl+C             Cancel the running turn / quit")
 						m.appendOutput("  Shift+Tab          Cycle permission mode: ask → accept edits → auto → plan")
 						m.appendOutput("  PgUp/PgDn, wheel   Scroll the conversation (Ctrl+Home / Ctrl+End: top / bottom)")
+						m.appendOutput("  Ctrl+O             Expand / collapse long command output")
 						m.appendOutput("  Ctrl+L             Clear viewport")
 						m.appendOutput("  ?                  Toggle this help overlay")
 						m.appendOutput("  @path, @path:10-40  Attach a file, line range or directory (Tab completes)")
@@ -566,7 +568,7 @@ func (m Model) update(msg tea.Msg) (Model, tea.Cmd) {
 								Content: fmt.Sprintf("Workspace Map for '%s':\n```\n%s\n```", dir, tree),
 							})
 							m.saveSession()
-							m.appendOutput(lipgloss.NewStyle().Foreground(colorSubtext).Render(fmt.Sprintf("🗺 Mapped workspace %s", dir)))
+							m.appendOutput(lipgloss.NewStyle().Foreground(colorSubtext).Render(fmt.Sprintf("🧭 Mapped workspace %s", dir)))
 						}
 						m.refreshViewport()
 						break
@@ -804,6 +806,10 @@ func (m Model) update(msg tea.Msg) (Model, tea.Cmd) {
 
 			case tea.KeyCtrlC:
 				return m, tea.Quit
+
+			case tea.KeyCtrlO:
+				m.toggleExpandOutput()
+				return m, nil
 
 			case tea.KeyCtrlL:
 				// Clear viewport (same as /clear) without wiping history
@@ -1251,8 +1257,7 @@ func (m *Model) loadHistory(history []llm.Message, keepScroll bool) {
 						m.outputLines = append(m.outputLines, lipgloss.NewStyle().Foreground(colorYellow).Bold(true).Render(
 							fmt.Sprintf("%s %s: %s", icon, call.Name, m.displayPath(path))))
 					} else {
-						m.outputLines = append(m.outputLines, lipgloss.NewStyle().Foreground(colorYellow).Render(
-							fmt.Sprintf("⚙ Tool: %s", call.Name)))
+						m.outputLines = append(m.outputLines, m.toolLine(call, true))
 					}
 				}
 			}
@@ -1263,9 +1268,11 @@ func (m *Model) loadHistory(history []llm.Message, keepScroll bool) {
 					m.outputLines = append(m.outputLines, m.block(errorStyle, msg.Content))
 				}
 			} else {
-				m.outputLines = append(m.outputLines, lipgloss.NewStyle().Foreground(colorGreen).Render(fmt.Sprintf("✓ Tool %s done", msg.ToolName)))
+				if !quietResult(msg.ToolName) {
+					m.outputLines = append(m.outputLines, lipgloss.NewStyle().Foreground(colorGreen).Render(fmt.Sprintf("✓ Tool %s done", msg.ToolName)))
+				}
 				if msg.ToolName == "run_command" || msg.ToolName == "run_checks" || msg.ToolName == "explore" {
-					m.outputLines = append(m.outputLines, m.block(execResultStyle, msg.Content))
+					m.outputLines = append(m.outputLines, m.outputBlock(execResultStyle, msg.ToolName, msg.Content))
 				}
 			}
 			// Add divider if next is a user message
@@ -1403,6 +1410,7 @@ func helpOverlay() string {
 		"  Shift+Enter     Insert newline",
 		"  ↑ / ↓           Recall earlier prompts",
 		"  Ctrl+C          Cancel the running turn / quit",
+		"  Ctrl+O          Expand / collapse long command output",
 		"  Ctrl+L          Clear viewport",
 		"  ?               Toggle this help",
 		lipgloss.NewStyle().Foreground(colorAccent).Render("  Session Commands"),
