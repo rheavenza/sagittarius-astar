@@ -101,6 +101,7 @@ type Agent struct {
 	budget         budget
 	outputs        outputStore
 	checkpoints    Checkpointer
+	allowedTools   map[string]bool // tools the user chose to always allow (ApprovalRequest.Allowable)
 
 	mode     atomic.Int32 // Mode
 	planMode atomic.Bool
@@ -219,6 +220,35 @@ func (a *Agent) SetAutoApprove(on bool) {
 		a.SetMode(ModeDefault)
 	}
 }
+
+// AllowTool stops asking for approval of the named tool for the rest of the
+// session. It only affects requests marked Allowable: commands, writes,
+// run_checks and private-network fetches keep asking.
+func (a *Agent) AllowTool(name string) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if a.allowedTools == nil {
+		a.allowedTools = map[string]bool{}
+	}
+	a.allowedTools[name] = true
+}
+
+// ToolAllowed reports whether AllowTool was called for name.
+func (a *Agent) ToolAllowed(name string) bool {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	return a.allowedTools[name]
+}
+
+// ResetAllowedTools forgets every AllowTool choice (new or loaded session).
+func (a *Agent) ResetAllowedTools() {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	a.allowedTools = nil
+}
+
+// WorkspaceRoot returns the directory the agent treats as the workspace.
+func (a *Agent) WorkspaceRoot() string { return a.workspaceRoot }
 
 // AutoApprove reports whether the agent is in ModeAuto.
 func (a *Agent) AutoApprove() bool { return a.Mode() == ModeAuto }

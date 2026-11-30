@@ -61,8 +61,11 @@ func (t *turn) ask(ctx context.Context, req *ApprovalRequest) (ApprovalReply, bo
 //   - file writes ask, except inside the workspace in accept-edits/auto mode;
 //   - run_command and run_checks ask, except in auto mode (destructive
 //     commands still ask);
-//   - MCP tools ask unless their server is trusted or in auto mode;
+//   - MCP tools ask unless their server is trusted, the tool is always
+//     allowed (Agent.AllowTool), or in auto mode;
 //   - web_fetch and reads outside the workspace ask unless in auto mode;
+//     web_fetch to public addresses may also be always allowed
+//     (Agent.AllowTool); private-network fetches always ask;
 //   - other read-only tools run directly.
 func (t *turn) execute(ctx context.Context, call llm.ToolCall) outcome {
 	a := t.a
@@ -76,9 +79,9 @@ func (t *turn) execute(ctx context.Context, call llm.ToolCall) outcome {
 	}
 
 	if a.mcp != nil && a.mcp.IsMCPTool(call.Name) {
-		asked := !auto && !a.mcp.IsTrusted(call.Name)
+		asked := !auto && !a.mcp.IsTrusted(call.Name) && !a.ToolAllowed(call.Name)
 		if asked {
-			req := newRequest(&ApprovalRequest{Kind: ApproveTool, Call: call, Title: "MCP tool " + call.Name, Risk: tools.RiskExternal})
+			req := newRequest(&ApprovalRequest{Kind: ApproveTool, Call: call, Title: "MCP tool " + call.Name, Risk: tools.RiskExternal, Allowable: true})
 			if rep, ok := t.ask(ctx, req); !ok {
 				return deniedBy(rep, deniedToolMsg)
 			}
@@ -124,13 +127,14 @@ func (t *turn) execute(ctx context.Context, call llm.ToolCall) outcome {
 	// tailnet, cloud metadata) always asks, even in auto mode; only an
 	// approved call may reach one.
 	private, why := false, ""
-	if call.Name == "web_fetch" || call.Name == "web_scrape" {
+	isFetch := call.Name == "web_fetch" || call.Name == "web_scrape"
+	if isFetch {
 		u, _ := call.Args["url"].(string)
 		private, why = tools.PrivateURL(ctx, u)
 	}
 	execCtx := ctx
 	asked := false
-	if !auto || private {
+	if (!auto && !(isFetch && a.ToolAllowed(call.Name))) || private {
 		if need, reason := tools.NeedsApproval(call, a.workspaceRoot); need {
 			asked = true
 			title := call.Name + " — " + reason
@@ -140,7 +144,7 @@ func (t *turn) execute(ctx context.Context, call llm.ToolCall) outcome {
 					title += " — confirmation required even in auto mode"
 				}
 			}
-			req := newRequest(&ApprovalRequest{Kind: ApproveTool, Call: call, Title: title, Risk: risk})
+			req := newRequest(&ApprovalRequest{Kind: ApproveTool, Call: call, Title: title, Risk: risk, Allowable: isFetch && !private})
 			if rep, ok := t.ask(ctx, req); !ok {
 				return deniedBy(rep, deniedToolMsg)
 			}
@@ -183,7 +187,7 @@ func (t *turn) write(ctx context.Context, call llm.ToolCall) outcome {
 	if cp := t.a.checkpoints; cp != nil {
 		cp.RecordWrite(pw.Path, pw.Original, pw.Existed)
 	}
-	t.emit(ToolStartEvent{Call: call, Auto: auto})
+	t.emit(ToolStartEvent{Call: call, Auto: auto, Write: pw})
 	if err := tools.CommitWrite(*pw); err != nil {
 		return outcome{err: err}
 	}

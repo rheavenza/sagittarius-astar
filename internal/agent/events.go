@@ -41,6 +41,8 @@ type ToolStartEvent struct {
 	// Auto is true when the call ran without asking (auto-approve or a
 	// read-only tool inside the workspace).
 	Auto bool
+	// Write is the change being applied (write tools only).
+	Write *tools.PendingWrite
 }
 
 // ToolResultEvent reports a finished tool call (for display; the history
@@ -129,6 +131,10 @@ type ApprovalRequest struct {
 	Command string              // ApproveCommand / ApproveSudoPassword
 	Write   *tools.PendingWrite // ApproveWrite
 	Risk    tools.Risk
+	// Allowable means the front-end may offer "always allow this tool"
+	// (Agent.AllowTool). Set only for MCP tools and web_fetch to public
+	// addresses.
+	Allowable bool
 
 	reply chan ApprovalReply
 	once  sync.Once

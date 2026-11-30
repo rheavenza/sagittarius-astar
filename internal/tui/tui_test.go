@@ -208,7 +208,7 @@ func TestTUIRejectWriteWithEsc(t *testing.T) {
 	}})
 	d.submit("write a file")
 	d.runUntil("write approval", func(m Model) bool { return m.appState == stateConfirmingWrite })
-	if !strings.Contains(output(d.m), "write_file: "+target) {
+	if !strings.Contains(output(d.m), "write_file: new.txt") {
 		t.Errorf("write preview missing:\n%s", output(d.m))
 	}
 	d.key(tea.KeyEsc)
