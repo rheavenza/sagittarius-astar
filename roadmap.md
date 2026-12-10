@@ -169,7 +169,10 @@ Prerequisite for headless mode, subagents and proper tests.
 - ✅ Cost meter: turn and session cost in the footer, `cost_usd` in headless json. Built-in
   list prices for the default Gemini / DeepSeek models (`llm.PriceFor`), `"prices"` in config
   overrides them; models without a known price show no cost.
-- ⬜ Session search.
+- ✅ Session search: `/history [query]` filters the picker as you type (names + user/assistant
+  messages, every word must match, snippet under the selected row); `aig --list-sessions [query]`
+  (text or json, exit 1 when nothing matches). `aig --resume <id>` with a space now works, and
+  `/load <id>` switches to the session's provider and model like the picker.
 - ⬜ Real isolation for commands (bubblewrap / Landlock / distrobox).
 - ⬜ Proper search API (SearXNG / Brave), HTML → markdown, parallel read-only tools.
 - ⬜ API keys in KWallet / libsecret; per-folder command allowlists.

@@ -20,7 +20,7 @@ Instructions for AI agents (aig itself, Claude Code, Codex, …) working on this
 - **`internal/llm/`**: providers (Gemini, OpenAI-compatible DeepSeek/NIM), history pruning, `ThinkSplitter` for inline `<think>` reasoning.
 - **`internal/sandbox/`**: command execution (process groups, output caps, askpass sudo, stdin wiring).
 - **`internal/checkpoint/`**: workspace checkpoints (git snapshot commits under `refs/aig/checkpoints/<session>/`, or an in-memory journal outside git) backing `/undo`, `/redo`, `/diff`.
-- **`internal/mcp/`**, **`internal/config/`**, **`internal/session/`**: MCP host, configuration, persistence.
+- **`internal/mcp/`**, **`internal/config/`**, **`internal/session/`**: MCP host, configuration, persistence. Session search is `session.Index` (name + user/assistant messages), used by the `/history` picker (`tui/sessions.go`) and `aig --list-sessions` (`cmd/aig/sessions.go`).
 
 ## Rules & quirks
 - **Reasoning Prefix (`\x00`)**: Providers prefix native reasoning tokens with a null byte; `agent.stream` turns them into `TokenEvent{Reasoning: true}`. Keep the prefix in providers.

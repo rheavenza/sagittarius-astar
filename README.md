@@ -255,6 +255,10 @@ aig --resume
 
 # Resume a specific conversation by ID
 aig -r 20260521-170000
+
+# Find one: sessions whose name or messages contain every word
+aig --list-sessions wayland scaling
+aig --list-sessions --output-format json | jq -r '.[0].id'
 ```
 
 ### Headless mode (`-p`)
@@ -290,8 +294,8 @@ aig -r -p "and now the tests"            # continue the latest session
 | Command | Action |
 | ------------- | ------------------------------ |
 | `/help` or `/?` | Display help menu listing all commands and shortcuts |
-| `/history` | List all saved conversation sessions with timestamps and names |
-| `/load <id>` | Resume a conversation by its session ID |
+| `/history [query]` | Pick a saved conversation. Type to search names and messages (every word must match); the selected row shows the matching text. `Del` deletes |
+| `/load [id]` | Resume a conversation by its session ID (switches to its provider and model); without an ID, opens the picker |
 | `/save <name>` or `/rename <name>` | Save/rename the current session with a friendly name |
 | `/delete <id>` | Permanently delete a saved conversation |
 | `/new` | Start a fresh conversation thread, resetting history but preserving the persona |
