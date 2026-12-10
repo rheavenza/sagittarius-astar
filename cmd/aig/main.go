@@ -217,6 +217,7 @@ type runtime struct {
 	provider    llm.Provider
 	agent       *agent.Agent
 	checkpoints *checkpoint.Manager
+	prices      map[string]llm.Price // config overrides for llm.PriceFor
 	closers     []func()
 }
 
@@ -413,6 +414,7 @@ func setup() (_ *runtime, err error) {
 	ag.SetContextWindow(llm.ContextWindow(cfg.Model, fc.ContextWindows))
 
 	rt.cfg, rt.session, rt.provider, rt.agent, rt.checkpoints = cfg, activeSession, provider, ag, checkpoints
+	rt.prices = fc.Prices
 	return rt, nil
 }
 

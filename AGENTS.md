@@ -37,6 +37,7 @@ Instructions for AI agents (aig itself, Claude Code, Codex, …) working on this
   - Compaction emits `HistoryEvent`; front-ends must replace their history with it.
   - `turn.tailNote` (plan mode) is appended per request and never stored.
   - `shrinkOutput` stores tool results over 16 KB in `Agent.outputs` for `read_output`.
+  - Cost: `llm.PriceFor(model, fc.Prices)` + `Price.Cost(usage)` per request (TUI `turnStats`, headless `cost_usd`). Add a model to the built-in table in `llm/pricing.go` only with a checked list price (update the "Checked" date); an unknown model must show no cost, never a guess.
   - Providers report usage only via `llm.ReportUsage(ctx, …)`; the OpenAI stream keeps reading after `finish_reason=tool_calls` to get the usage chunk.
 - **Explore subagent** (`agent/explore.go`): a nested `turn` with `sub: true` and its own `toolDefs`. It shares the provider and the context block (without the plan directive). `turn.ask` refuses when `sub` is set, and `execute` lets sub turns use only `RiskRead` tools inside the workspace. Its events go to a private channel: `ToolStartEvent` becomes a `NoticeEvent`, everything else is dropped. A new tool with `RiskRead` becomes available to subagents automatically, so keep `RiskRead` for side-effect-free tools.
 - **Summary cache keys** include `promptVersion`: bump it when the summary prompts change. A folder's key hashes its children's summaries, not their contents. Tests must set `XDG_CACHE_HOME`, or they write to the real cache.
