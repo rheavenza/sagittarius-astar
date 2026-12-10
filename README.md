@@ -176,6 +176,14 @@ After each confirmed write aig runs a quick check and returns the result to the 
 ### Context management
 - **Status bar:** shows how much of the model's context window the last request used, e.g. `ctx 34% (45k/131k)`. The numbers come from the API when the provider reports them; `~` marks an estimate.
 - **Windows:** context windows come from a built-in table. Override them with `"context_windows": {"moonshotai/kimi-k3": 262144}`.
+- **Cost:** the footer under each turn shows its cost, and the session total, at list price, e.g. `12k in (8k cached) / 1.1k out · $0.012 · session 140k / 12k · $0.31`. A built-in table covers the default Gemini and DeepSeek models. Models without a known price show no cost. Prices change (DeepSeek also has off-peak rates), so set your own in USD per million tokens:
+  ```json
+  "prices": {
+    "deepseek-v4-pro": { "input": 0.435, "cached_input": 0.0036, "output": 0.87 },
+    "meta/llama-3.3-70b-instruct": {}
+  }
+  ```
+  `{}` marks a model free. Optional `long_above`, `long_input`, `long_cached_input` and `long_output` set a separate price for prompts longer than `long_above` tokens.
 - **Automatic compaction:** at about 80% of the window, aig summarizes the older turns with the current model and keeps the recent ones word for word. A 📦 notice shows the before/after size.
   - If a single long turn fills the context, its older large tool outputs are shortened instead.
   - `/compact` does it on demand.
@@ -247,6 +255,10 @@ aig --resume
 
 # Resume a specific conversation by ID
 aig -r 20260521-170000
+
+# Find one: sessions whose name or messages contain every word
+aig --list-sessions wayland scaling
+aig --list-sessions --output-format json | jq -r '.[0].id'
 ```
 
 ### Headless mode (`-p`)
@@ -271,8 +283,9 @@ aig -r -p "and now the tests"            # continue the latest session
   terminal to ask; approve them once in the TUI.
 - Every run is saved as a session (`aig -r` resumes it in the TUI or with `-p`).
 - `--output-format json` prints one object: `result`, `is_error`, `error`,
-  `session_id`, `usage` (summed over requests), `requests`, `tool_calls`,
-  `denied`, `duration_ms`.
+  `session_id`, `usage` (summed over requests), `cost_usd` (list price;
+  absent when the model's price is unknown), `requests`, `tool_calls`,
+  `denied`, `duration_ms`. `stream-json` usage events carry `cost_usd` too.
 - Exit codes: `0` success, `1` error (provider failure, tool-round limit),
   `130` interrupted. `-q` hides tool activity and notices.
 
@@ -281,8 +294,8 @@ aig -r -p "and now the tests"            # continue the latest session
 | Command | Action |
 | ------------- | ------------------------------ |
 | `/help` or `/?` | Display help menu listing all commands and shortcuts |
-| `/history` | List all saved conversation sessions with timestamps and names |
-| `/load <id>` | Resume a conversation by its session ID |
+| `/history [query]` | Pick a saved conversation. Type to search names and messages (every word must match); the selected row shows the matching text. `Del` deletes |
+| `/load [id]` | Resume a conversation by its session ID (switches to its provider and model); without an ID, opens the picker |
 | `/save <name>` or `/rename <name>` | Save/rename the current session with a friendly name |
 | `/delete <id>` | Permanently delete a saved conversation |
 | `/new` | Start a fresh conversation thread, resetting history but preserving the persona |

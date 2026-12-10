@@ -55,6 +55,7 @@ var (
 	flagOutputFormat   string
 	flagQuiet          bool
 	flagPermissionMode string
+	flagListSessions   bool
 
 	version = "dev" // Injected by LDFLAGS during build
 )
@@ -95,6 +96,7 @@ Examples:
   aig --provider nim --model meta/llama-3.3-70b-instruct   # NVIDIA_API_KEY
   aig --persona sysadmin
   aig --resume 20260521-170000
+  aig --list-sessions wayland scaling   # find a session to resume
   aig --log-level debug
   aig --version`,
 	// Positional arguments are only the -p prompt; runRoot rejects them
@@ -136,6 +138,10 @@ func init() {
 		&flagQuiet, "quiet", "q", false,
 		"With -p: don't show tool activity, denials or consent notices on stderr",
 	)
+	rootCmd.Flags().BoolVar(
+		&flagListSessions, "list-sessions", false,
+		"List saved sessions (newest first) whose name or messages contain every word given as arguments, then exit (--output-format json for json)",
+	)
 	rootCmd.PersistentFlags().StringVar(
 		&flagPermissionMode, "permission-mode", "",
 		"default | accept-edits | auto | plan (overrides permission_mode in config)",
@@ -165,6 +171,15 @@ func init() {
 
 // runRoot starts the TUI, or runs one prompt headless with -p.
 func runRoot(cmd *cobra.Command, args []string) error {
+	if flagListSessions {
+		return listSessions(cmd.OutOrStdout(), args)
+	}
+	// "--resume ID" with a space: the flag's optional value makes pflag
+	// read "latest" and leave the ID as an argument. Take it back when a
+	// session with that ID exists ("-r -p continue" keeps meaning latest).
+	if flagResume == "latest" && len(args) > 0 && session.Exists(args[0]) {
+		flagResume, args = args[0], args[1:]
+	}
 	if flagPrint {
 		return runHeadless(cmd, args)
 	}
@@ -217,6 +232,7 @@ type runtime struct {
 	provider    llm.Provider
 	agent       *agent.Agent
 	checkpoints *checkpoint.Manager
+	prices      map[string]llm.Price // config overrides for llm.PriceFor
 	closers     []func()
 }
 
@@ -413,6 +429,7 @@ func setup() (_ *runtime, err error) {
 	ag.SetContextWindow(llm.ContextWindow(cfg.Model, fc.ContextWindows))
 
 	rt.cfg, rt.session, rt.provider, rt.agent, rt.checkpoints = cfg, activeSession, provider, ag, checkpoints
+	rt.prices = fc.Prices
 	return rt, nil
 }
 

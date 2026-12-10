@@ -251,3 +251,69 @@ func TestHeadlessMentionAttachesFile(t *testing.T) {
 		t.Fatalf("missing mention not reported (even with -q): %q", r.stderr)
 	}
 }
+
+func TestHeadlessCost(t *testing.T) {
+	home, dir := t.TempDir(), t.TempDir()
+	run := func() map[string]any {
+		t.Helper()
+		r := runAig(t, &fakeModel{replies: []string{textReply("hi")}}, home, dir, "", "-p", "--output-format", "json", "hello")
+		if r.code != 0 {
+			t.Fatalf("exit %d, stderr: %s", r.code, r.stderr)
+		}
+		var res map[string]any
+		if err := json.Unmarshal([]byte(r.stdout), &res); err != nil {
+			t.Fatalf("bad json %q: %v", r.stdout, err)
+		}
+		return res
+	}
+	if res := run(); res["cost_usd"] != nil {
+		t.Fatalf("unpriced model reported a cost: %v", res["cost_usd"])
+	}
+	cfg := filepath.Join(home, ".config", "aig", "config.json")
+	os.MkdirAll(filepath.Dir(cfg), 0o755)
+	os.WriteFile(cfg, []byte(`{"prices": {"test-model": {"input": 1000, "output": 10000}}}`), 0o600)
+	// The fake reports 100 prompt + 7 completion tokens: $0.10 + $0.07.
+	if c, ok := run()["cost_usd"].(float64); !ok || c < 0.1699 || c > 0.1701 {
+		t.Fatalf("cost_usd = %v, want 0.17", c)
+	}
+}
+
+func TestListSessionsAndResumeByID(t *testing.T) {
+	home, dir := t.TempDir(), t.TempDir()
+	start := func(prompt string) string {
+		t.Helper()
+		r := runAig(t, &fakeModel{replies: []string{textReply("ok")}}, home, dir, "", "-p", "--output-format", "json", prompt)
+		var res map[string]any
+		if r.code != 0 || json.Unmarshal([]byte(r.stdout), &res) != nil {
+			t.Fatalf("exit %d stdout %q stderr %s", r.code, r.stdout, r.stderr)
+		}
+		return res["session_id"].(string)
+	}
+	wl := start("fractional scaling on wayland")
+	start("where is the retry logic")
+
+	r := runAig(t, &fakeModel{}, home, dir, "", "--list-sessions", "Wayland", "scaling")
+	if r.code != 0 || !strings.HasPrefix(r.stdout, wl) || strings.Count(strings.TrimSpace(r.stdout), "\n") != 1 || !strings.Contains(r.stdout, "fractional scaling on wayland") {
+		t.Fatalf("text listing: exit %d stdout %q stderr %s", r.code, r.stdout, r.stderr)
+	}
+	r = runAig(t, &fakeModel{}, home, dir, "", "--list-sessions", "--output-format", "json")
+	var list []map[string]any
+	if r.code != 0 || json.Unmarshal([]byte(r.stdout), &list) != nil || len(list) != 2 || list[1]["id"] != wl {
+		t.Fatalf("json listing (newest first): exit %d stdout %s", r.code, r.stdout)
+	}
+	r = runAig(t, &fakeModel{}, home, dir, "", "--list-sessions", "kubernetes")
+	if r.code != 1 || r.stdout != "" || !strings.Contains(r.stderr, "no matching sessions") {
+		t.Fatalf("no match: exit %d stdout %q stderr %q", r.code, r.stdout, r.stderr)
+	}
+
+	// "--resume ID" with a space resumes that session, not the latest one.
+	f := &fakeModel{replies: []string{textReply("resumed")}}
+	r = runAig(t, f, home, dir, "", "--resume", wl, "-p", "and on X11?")
+	if r.code != 0 || r.stdout != "resumed\n" {
+		t.Fatalf("resume: exit %d stdout %q stderr %s", r.code, r.stdout, r.stderr)
+	}
+	sent := fmt.Sprint(messages(f.requests[0]))
+	if !strings.Contains(sent, "fractional scaling") || strings.Contains(sent, "retry logic") {
+		t.Fatalf("resumed the wrong session: %s", sent)
+	}
+}

@@ -2,10 +2,12 @@ package tui
 
 // A one-line summary under each turn:
 //
-//	⏱ 42s · 3 tools · 12k in (8k cached) / 1.1k out · session 140k / 12k
+//	⏱ 42s · 3 tools · 12k in (8k cached) / 1.1k out · $0.012 · session 140k / 12k · $0.31
 //
 // Token counts are summed over the turn's requests; "~" marks estimates
-// (the provider didn't report usage).
+// (the provider didn't report usage). Costs use llm.PriceFor and are left
+// out for models without a known price; "≥" marks a session cost that
+// misses some unpriced requests.
 
 import (
 	"fmt"
@@ -15,6 +17,7 @@ import (
 	"github.com/charmbracelet/lipgloss"
 
 	"github.com/clitorhea/sagittarius-astar.git/internal/agent"
+	"github.com/clitorhea/sagittarius-astar.git/internal/llm"
 )
 
 type turnStats struct {
@@ -24,14 +27,30 @@ type turnStats struct {
 	estimated       bool
 	sessIn, sessOut int // whole session (this run of aig)
 	sessTurns       int
+
+	price        llm.Price // of the turn's model
+	priced       bool      // price is known
+	cost         float64   // this turn, USD
+	sessCost     float64   // priced requests of the session
+	sessUnpriced bool      // some session request had no known price
 }
 
-func (s *turnStats) begin() {
+// begin resets the per-turn counters; price is the turn's model price
+// (llm.PriceFor), ok false when unknown.
+func (s *turnStats) begin(price llm.Price, ok bool) {
 	s.start = time.Now()
 	s.tools, s.in, s.out, s.cached, s.estimated = 0, 0, 0, 0, false
+	s.price, s.priced, s.cost = price, ok, 0
 }
 
 func (s *turnStats) usage(ev agent.UsageEvent) {
+	if s.priced {
+		c := s.price.Cost(ev.Usage)
+		s.cost += c
+		s.sessCost += c
+	} else {
+		s.sessUnpriced = true
+	}
 	s.in += ev.Usage.InputTokens
 	s.out += ev.Usage.OutputTokens
 	s.cached += ev.Usage.CachedTokens
@@ -66,11 +85,37 @@ func (s *turnStats) footer(now time.Time) string {
 			tok += " / " + kTok(s.out) + " out"
 		}
 		parts = append(parts, tok)
+		if s.priced {
+			parts = append(parts, approx+fmtCost(s.cost))
+		}
 		if s.sessTurns > 1 && s.sessIn > s.in {
-			parts = append(parts, "session "+kTok(s.sessIn)+" / "+kTok(s.sessOut))
+			sess := "session " + kTok(s.sessIn) + " / " + kTok(s.sessOut)
+			if s.sessCost > 0 && s.sessCost > s.cost {
+				prefix := ""
+				if s.sessUnpriced {
+					prefix = "≥"
+				}
+				sess += " · " + prefix + fmtCost(s.sessCost)
+			}
+			parts = append(parts, sess)
 		}
 	}
 	return lipgloss.NewStyle().Foreground(colorSubtext).Render(strings.Join(parts, " · "))
+}
+
+// fmtCost formats a USD amount with about two significant digits for small
+// amounts: $0, $0.0042, $0.012, $0.31, $12.40.
+func fmtCost(c float64) string {
+	switch {
+	case c <= 0:
+		return "$0"
+	case c < 0.01:
+		return fmt.Sprintf("$%.4f", c)
+	case c < 0.1:
+		return fmt.Sprintf("$%.3f", c)
+	default:
+		return fmt.Sprintf("$%.2f", c)
+	}
 }
 
 func fmtDuration(d time.Duration) string {

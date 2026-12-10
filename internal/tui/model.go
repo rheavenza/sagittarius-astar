@@ -53,8 +53,9 @@ const (
 )
 
 type selectionItem struct {
-	ID    string
-	Label string
+	ID     string
+	Label  string
+	Detail string // shown under the item while it is selected
 }
 
 // Model is the Bubble Tea application model for aig.
@@ -87,7 +88,9 @@ type Model struct {
 	// Selection state
 	selectionItems []selectionItem
 	selectionIdx   int
-	selectionType  string // "model", "history", "provider", "persona"
+	selectionType  string         // "model", "history", "provider", "persona"
+	selectionQuery string         // session picker search (sessions.go)
+	sessionIndex   *session.Index // sessions the picker searches
 
 	// Provider / model identity (for status bar)
 	activeProvider string
@@ -489,38 +492,9 @@ func (m Model) update(msg tea.Msg) (Model, tea.Cmd) {
 						break
 					}
 
-					// Session history list
-					if input == "/history" {
-						sessions, err := session.List()
-						if err != nil {
-							m.appendOutput(errorStyle.Render("✗ Failed to list sessions: " + err.Error()))
-							m.refreshViewport()
-							break
-						}
-						if len(sessions) == 0 {
-							m.appendOutput(lipgloss.NewStyle().Foreground(colorYellow).Render("No saved conversations found."))
-							m.refreshViewport()
-							break
-						}
-						m.selectionItems = nil
-						m.selectionIdx = 0
-						m.selectionType = "history"
-						for _, s := range sessions {
-							name := s.Name
-							if name == "" {
-								name = "Untitled"
-							}
-							label := fmt.Sprintf("%s · %s (%s)", s.ID, name, s.UpdatedAt.Format("2006-01-02 15:04"))
-							if s.ID == m.activeSession.ID {
-								label += " (active)"
-							}
-							m.selectionItems = append(m.selectionItems, selectionItem{
-								ID:    s.ID,
-								Label: label,
-							})
-						}
-						m.appState = stateSelecting
-						m.textarea.Blur()
+					// Session picker / search
+					if input == "/history" || strings.HasPrefix(input, "/history ") {
+						m.openSessionPicker(strings.TrimSpace(strings.TrimPrefix(input, "/history")))
 						break
 					}
 
@@ -617,54 +591,12 @@ func (m Model) update(msg tea.Msg) (Model, tea.Cmd) {
 					}
 
 					// Load session
-					if strings.HasPrefix(input, "/load") {
-						id := strings.TrimSpace(strings.TrimPrefix(input, "/load"))
-						if id == "" {
-							sessions, err := session.List()
-							if err != nil {
-								m.appendOutput(errorStyle.Render("✗ Failed to list sessions: " + err.Error()))
-								m.refreshViewport()
-								break
-							}
-							if len(sessions) == 0 {
-								m.appendOutput(lipgloss.NewStyle().Foreground(colorYellow).Render("No saved conversations found."))
-								m.refreshViewport()
-								break
-							}
-							m.selectionItems = nil
-							m.selectionIdx = 0
-							m.selectionType = "history"
-							for _, s := range sessions {
-								name := s.Name
-								if name == "" {
-									name = "Untitled"
-								}
-								label := fmt.Sprintf("%s · %s (%s)", s.ID, name, s.UpdatedAt.Format("2006-01-02 15:04"))
-								if s.ID == m.activeSession.ID {
-									label += " (active)"
-								}
-								m.selectionItems = append(m.selectionItems, selectionItem{
-									ID:    s.ID,
-									Label: label,
-								})
-							}
-							m.appState = stateSelecting
-							m.textarea.Blur()
-							break
-						}
-						s, err := session.Load(id)
-						if err != nil {
-							m.appendOutput(errorStyle.Render("✗ Failed to load session: " + err.Error()))
+					if input == "/load" || strings.HasPrefix(input, "/load ") {
+						if id := strings.TrimSpace(strings.TrimPrefix(input, "/load")); id != "" {
+							m.loadSession(id)
 						} else {
-							m.activeSession = s
-							m.syncCheckpointSession()
-							m.agent.ResetAllowedTools()
-							m.footers = nil
-							m.loadHistory(s.History, false)
-							m.titleGenerated = false
-							m.appendOutput(lipgloss.NewStyle().Foreground(colorGreen).Render("Loaded session: " + s.ID))
+							m.openSessionPicker("")
 						}
-						m.refreshViewport()
 						break
 					}
 
@@ -907,6 +839,9 @@ func (m Model) update(msg tea.Msg) (Model, tea.Cmd) {
 			return m.handleTurnKey(msg)
 
 		case stateSelecting:
+			if m.selectionType == "history" && m.sessionPickerKey(msg) {
+				return m, nil
+			}
 			switch msg.Type {
 			case tea.KeyUp, tea.KeyPgUp:
 				m.selectionIdx--
@@ -926,28 +861,7 @@ func (m Model) update(msg tea.Msg) (Model, tea.Cmd) {
 				return m, nil
 			case tea.KeyDelete:
 				if m.selectionType == "history" && len(m.selectionItems) > 0 {
-					selected := m.selectionItems[m.selectionIdx]
-					if m.activeSession != nil && selected.ID == m.activeSession.ID {
-						m.appendOutput(errorStyle.Render("✗ Cannot delete the active session."))
-						m.refreshViewport()
-						return m, nil
-					}
-					if err := session.Delete(selected.ID); err != nil {
-						m.appendOutput(errorStyle.Render("✗ Failed to delete session: " + err.Error()))
-					} else {
-						m.appendOutput(lipgloss.NewStyle().Foreground(colorGreen).Render("🗑 Deleted session: " + selected.ID))
-						m.selectionItems = append(m.selectionItems[:m.selectionIdx], m.selectionItems[m.selectionIdx+1:]...)
-						if m.selectionIdx >= len(m.selectionItems) {
-							m.selectionIdx = len(m.selectionItems) - 1
-						}
-						if m.selectionIdx < 0 {
-							m.selectionIdx = 0
-						}
-						if len(m.selectionItems) == 0 {
-							m.appState = stateInput
-							m.textarea.Focus()
-						}
-					}
+					m.deleteSelectedSession()
 					m.refreshViewport()
 					return m, nil
 				}
@@ -1063,28 +977,7 @@ func (m Model) handleSelection(id string) (Model, tea.Cmd) {
 		return m, nil
 
 	case "history":
-		s, err := session.Load(id)
-		if err != nil {
-			m.appendOutput(errorStyle.Render("✗ Failed to load session: " + err.Error()))
-			m.refreshViewport()
-			return m, nil
-		}
-		m.activeSession = s
-		m.syncCheckpointSession()
-		m.agent.ResetAllowedTools()
-		m.footers = nil
-		if s.Provider != "" {
-			m.activeProvider = s.Provider
-		}
-		if s.Model != "" {
-			m.activeModel = s.Model
-		}
-		if newProvider, err := m.buildProvider(m.activeProvider, m.activeModel); err == nil {
-			m.agent.SetProvider(newProvider)
-		}
-		m.loadHistory(s.History, false)
-		m.titleGenerated = false
-		m.appendOutput(lipgloss.NewStyle().Foreground(colorGreen).Render("Loaded session: " + s.ID))
+		m.loadSession(id)
 		return m, nil
 
 	case "provider":
