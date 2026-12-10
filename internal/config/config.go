@@ -12,6 +12,8 @@ import (
 	"runtime"
 	"sort"
 	"strings"
+
+	"github.com/clitorhea/sagittarius-astar.git/internal/llm"
 )
 
 // ProviderName identifies an LLM backend.
@@ -112,8 +114,12 @@ type FileConfig struct {
 	SummaryModel string `json:"summary_model,omitempty"`
 	// ContextWindows overrides the built-in context window (tokens) per
 	// exact model id, e.g. {"moonshotai/kimi-k3": 262144}.
-	ContextWindows map[string]int    `json:"context_windows,omitempty"`
-	Personas       map[string]string `json:"personas,omitempty"`
+	ContextWindows map[string]int `json:"context_windows,omitempty"`
+	// Prices overrides the built-in price table (USD per million tokens)
+	// per exact model id, e.g. {"deepseek-v4-pro": {"input": 0.435,
+	// "cached_input": 0.0036, "output": 0.87}}. {} marks a model free.
+	Prices   map[string]llm.Price `json:"prices,omitempty"`
+	Personas map[string]string    `json:"personas,omitempty"`
 	// MCPServers is an optional map of logical server names to their spawn configs.
 	// Leave empty (or omit) to run aig without any MCP servers.
 	MCPServers map[string]MCPServerConfig `json:"mcp_servers,omitempty"`
