@@ -103,6 +103,18 @@ func (m Model) inputView() string {
 
 func (m Model) selectionView() string {
 	items := []string{confirmStyle.Render(fmt.Sprintf("Select %s (↑/↓ to move, Enter to select, Esc to cancel):", m.selectionType))}
+	if m.selectionType == "history" {
+		sub := lipgloss.NewStyle().Foreground(colorSubtext)
+		q := sub.Render("type to search · Del deletes")
+		if m.selectionQuery != "" {
+			q = "Search: " + lipgloss.NewStyle().Foreground(colorText).Render(cleanText(m.selectionQuery)) + sub.Render(fmt.Sprintf("  (%d)", len(m.selectionItems)))
+		}
+		items[0] = confirmStyle.Render("Select a session (↑/↓, Enter to load, Esc to cancel):")
+		items = append(items, truncateLabel(q, max(m.width-10, 10)))
+		if len(m.selectionItems) == 0 {
+			items = append(items, lipgloss.NewStyle().Foreground(colorYellow).Render("  No matching sessions."))
+		}
+	}
 	start, end := 0, len(m.selectionItems)
 	if len(m.selectionItems) > 4 {
 		start = max(m.selectionIdx-1, 0)
@@ -115,14 +127,15 @@ func (m Model) selectionView() string {
 	maxLabel := max(m.width-10, 10)
 	for i := start; i < end; i++ {
 		label := m.selectionItems[i].Label
-		if lipgloss.Width(label) > maxLabel {
-			label = lipgloss.NewStyle().MaxWidth(maxLabel-1).Render(label) + "…"
-		}
+		label = truncateLabel(label, maxLabel)
 		marker, style := "  ", lipgloss.NewStyle().Foreground(colorText)
 		if i == m.selectionIdx {
 			marker, style = "▶ ", lipgloss.NewStyle().Foreground(colorGreen).Bold(true)
 		}
 		items = append(items, style.Render(marker+label))
+		if i == m.selectionIdx && m.selectionItems[i].Detail != "" {
+			items = append(items, lipgloss.NewStyle().Foreground(colorSubtext).Italic(true).Render(truncateLabel("    "+m.selectionItems[i].Detail, maxLabel)))
+		}
 	}
 	return m.activeBox(lipgloss.JoinVertical(lipgloss.Left, items...))
 }
@@ -229,6 +242,13 @@ func (m Model) statusBar() string {
 		statusText = "● ready"
 	}
 	sub := lipgloss.NewStyle().Foreground(colorSubtext)
+	if m.remote != nil {
+		if m.remote.connected {
+			statusText += lipgloss.NewStyle().Foreground(colorGreen).Render(" · 📡")
+		} else {
+			statusText += sub.Render(" · 📡…")
+		}
+	}
 	if !m.viewport.AtBottom() {
 		statusText += sub.Render(" · ↓ more below (PgDn, Ctrl+End)")
 	}
@@ -354,4 +374,12 @@ func kTok(n int) string {
 	default:
 		return fmt.Sprint(n)
 	}
+}
+
+// truncateLabel cuts s to width columns, marking the cut with "…".
+func truncateLabel(s string, width int) string {
+	if lipgloss.Width(s) <= width {
+		return s
+	}
+	return lipgloss.NewStyle().MaxWidth(width-1).Render(s) + "…"
 }

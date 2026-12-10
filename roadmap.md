@@ -166,7 +166,16 @@ Prerequisite for headless mode, subagents and proper tests.
 - ✅ Polish: help panel (`?`, filterable), markdown rendered while streaming, per-turn footer
   (time, tools, tokens; session totals), light theme (`/theme`, `"theme"`), `/mouse select|scroll`
   (native selection / working Quick Edit on Windows), classic-console tip.
-- ⬜ Cost meter (per-model prices), session search.
+- ✅ Cost meter: turn and session cost in the footer, `cost_usd` in headless json. Built-in
+  list prices for the default Gemini / DeepSeek models (`llm.PriceFor`), `"prices"` in config
+  overrides them; models without a known price show no cost.
+- ✅ Session search: `/history [query]` filters the picker as you type (names + user/assistant
+  messages, every word must match, snippet under the selected row); `aig --list-sessions [query]`
+  (text or json, exit 1 when nothing matches). `aig --resume <id>` with a space now works, and
+  `/load <id>` switches to the session's provider and model like the picker.
+- ✅ Remote control: `/remote` mirrors the live TUI session to a phone through `aig relay` (an
+  always-on tailnet machine; Tailscale/loopback only, token auth, QR pairing). Messages, approvals
+  (incl. sudo), Stop and stdin from the phone; several sessions and machines per relay.
 - ⬜ Real isolation for commands (bubblewrap / Landlock / distrobox).
 - ⬜ Proper search API (SearXNG / Brave), HTML → markdown, parallel read-only tools.
 - ⬜ API keys in KWallet / libsecret; per-folder command allowlists.

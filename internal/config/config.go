@@ -12,6 +12,8 @@ import (
 	"runtime"
 	"sort"
 	"strings"
+
+	"github.com/clitorhea/sagittarius-astar.git/internal/llm"
 )
 
 // ProviderName identifies an LLM backend.
@@ -112,8 +114,15 @@ type FileConfig struct {
 	SummaryModel string `json:"summary_model,omitempty"`
 	// ContextWindows overrides the built-in context window (tokens) per
 	// exact model id, e.g. {"moonshotai/kimi-k3": 262144}.
-	ContextWindows map[string]int    `json:"context_windows,omitempty"`
-	Personas       map[string]string `json:"personas,omitempty"`
+	ContextWindows map[string]int `json:"context_windows,omitempty"`
+	// Prices overrides the built-in price table (USD per million tokens)
+	// per exact model id, e.g. {"deepseek-v4-pro": {"input": 0.435,
+	// "cached_input": 0.0036, "output": 0.87}}. {} marks a model free.
+	Prices   map[string]llm.Price `json:"prices,omitempty"`
+	Personas map[string]string    `json:"personas,omitempty"`
+	// Remote configures remote control (/remote): the relay started with
+	// `aig relay` on an always-on machine of the tailnet.
+	Remote *RemoteConfig `json:"remote,omitempty"`
 	// MCPServers is an optional map of logical server names to their spawn configs.
 	// Leave empty (or omit) to run aig without any MCP servers.
 	MCPServers map[string]MCPServerConfig `json:"mcp_servers,omitempty"`
@@ -565,4 +574,30 @@ func TrustPrompt(path string) error {
 		return err
 	}
 	return os.WriteFile(trustStorePath(), data, 0o600)
+}
+
+// RemoteConfig is the "remote" section of config.json.
+type RemoteConfig struct {
+	// Relay is the relay's page URL, e.g. "http://rhea:7878".
+	Relay string `json:"relay,omitempty"`
+	// Token is the relay's token (`aig relay --show-token`).
+	Token string `json:"token,omitempty"`
+	// Auto connects every TUI session at startup.
+	Auto bool `json:"auto,omitempty"`
+}
+
+// RemoteSettings returns the remote-control settings: config.json, with
+// $AIG_REMOTE_RELAY and $AIG_REMOTE_TOKEN taking precedence.
+func RemoteSettings(fc *FileConfig) RemoteConfig {
+	var rc RemoteConfig
+	if fc != nil && fc.Remote != nil {
+		rc = *fc.Remote
+	}
+	if v := strings.TrimSpace(os.Getenv("AIG_REMOTE_RELAY")); v != "" {
+		rc.Relay = v
+	}
+	if v := strings.TrimSpace(os.Getenv("AIG_REMOTE_TOKEN")); v != "" {
+		rc.Token = v
+	}
+	return rc
 }

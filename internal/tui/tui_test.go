@@ -64,14 +64,22 @@ func (f *fakeProvider) StreamChat(ctx context.Context, msgs []llm.Message, defs 
 // driver runs a Model like Bubble Tea does: it executes commands and feeds
 // the resulting messages back into Update. Spinner ticks are dropped.
 type driver struct {
-	t     *testing.T
-	m     Model
-	queue []tea.Cmd
+	t       *testing.T
+	m       Model
+	queue   []tea.Cmd
+	results chan tea.Msg // pump (remote_test.go)
 }
 
 func newDriver(t *testing.T, p llm.Provider) *driver {
 	t.Helper()
-	t.Setenv("HOME", t.TempDir())
+	return newDriverInHome(t, p, t.TempDir())
+}
+
+// newDriverInHome is newDriver with HOME set to home (e.g. holding a
+// config.json).
+func newDriverInHome(t *testing.T, p llm.Provider, home string) *driver {
+	t.Helper()
+	t.Setenv("HOME", home)
 	for _, k := range []string{"GEMINI_API_KEY", "DEEPSEEK_API_KEY", "NVIDIA_API_KEY", "NIM_BASE_URL"} {
 		t.Setenv(k, "")
 	}
