@@ -289,11 +289,42 @@ aig -r -p "and now the tests"            # continue the latest session
 - Exit codes: `0` success, `1` error (provider failure, tool-round limit),
   `130` interrupted. `-q` hides tool activity and notices.
 
+### Remote control (`/remote`)
+
+Continue a running TUI session from your phone: the reply streams live, and you can send messages, answer approvals (commands, edits, MCP tools, sudo passwords) and press Stop. The terminal and the phone stay in sync, and either can answer.
+
+```
+aig (TUI) ──connects out──▶ aig relay (always-on machine) ◀── phone browser
+```
+
+The desktop never listens on a port. The relay passes the conversation through and keeps it in memory only; the agent, your files and API keys stay on the desktop.
+
+1. **Relay.** On an always-on machine of your tailnet (a NAS, a phone with Termux, a Pi):
+   ```bash
+   aig relay              # first run creates the token; aig relay --show-token prints it
+   ```
+   It listens only on the machine's Tailscale addresses, or on `127.0.0.1` when tailscaled runs in userspace-networking mode (which forwards tailnet connections there). It never listens on the LAN. Use `--listen` to choose the address. For Termux, build with `GOOS=linux GOARCH=arm64 CGO_ENABLED=0 go build ./cmd/aig`, run `termux-wake-lock`, and turn off battery optimization for Termux.
+2. **Desktop.** In `config.json`:
+   ```json
+   "remote": { "relay": "http://rhea:7878", "token": "<aig relay --show-token>", "auto": false }
+   ```
+   (`$AIG_REMOTE_RELAY` / `$AIG_REMOTE_TOKEN` override it.) `"auto": true` connects every session at startup.
+3. **Phone.** Run `/remote` in aig and scan the QR code once. The page remembers the token. Afterwards, open the relay's address to see every live session (several machines and terminals are fine).
+
+| Command | Description |
+|---|---|
+| `/remote` | Connect and show the pairing QR code |
+| `/remote on` / `off` | Connect without the QR code / disconnect |
+| `/remote qr` | Show the pairing QR code again |
+
+From the phone you can send messages (queued while a turn runs) and `/new`, `/clear`, `/compact`, `/plan`, `/go`, `/undo`, `/redo`, `/mode …` and `/model <id>`. Other commands only work in the terminal. Anyone with the token controls your sessions, sudo included. Keep it private: the QR code contains it, and `aig relay` writes it to `relay_token` with mode 0600.
+
 ### In-session commands
 
 | Command | Action |
 | ------------- | ------------------------------ |
 | `/help` or `/?` | Display help menu listing all commands and shortcuts |
+| `/remote [on\|off\|qr]` | Control this session from your phone (see Remote control) |
 | `/history [query]` | Pick a saved conversation. Type to search names and messages (every word must match); the selected row shows the matching text. `Del` deletes |
 | `/load [id]` | Resume a conversation by its session ID (switches to its provider and model); without an ID, opens the picker |
 | `/save <name>` or `/rename <name>` | Save/rename the current session with a friendly name |

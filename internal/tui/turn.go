@@ -240,11 +240,15 @@ func (m Model) handleAgentEvent(msg agentEventMsg) (Model, tea.Cmd) {
 		case agent.NoticeError:
 			style = errorStyle
 		}
-		prefix := "⚠ "
-		if ev.Level == agent.NoticeInfo {
-			prefix = "" // progress / status lines carry their own icon
+		prefix, level := "⚠ ", "warn"
+		switch ev.Level {
+		case agent.NoticeInfo:
+			prefix, level = "", "info" // progress / status lines carry their own icon
+		case agent.NoticeError:
+			level = "error"
 		}
 		m.appendOutput(style.Render(prefix + ev.Text))
+		m.remoteNotice(level, prefix+ev.Text)
 		m.refreshViewport()
 		return m, next
 
@@ -270,8 +274,10 @@ func (m Model) finishTurn(ev agent.DoneEvent) (Model, tea.Cmd) {
 		m.lastErr = ev.Err.Error()
 		logger.L.Error("turn failed", "error", ev.Err)
 		m.appendOutput(errorStyle.Render("✗ Error: " + m.lastErr))
+		m.remoteNotice("error", "✗ Error: "+m.lastErr)
 	case ev.Aborted:
 		m.appendOutput(errorStyle.Render("✗ Turn cancelled."))
+		m.remoteNotice("error", "✗ Turn cancelled.")
 	}
 
 	m.addFooter()

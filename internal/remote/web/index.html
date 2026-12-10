@@ -1,0 +1,56 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, interactive-widget=resizes-content">
+<meta name="theme-color" content="#1e1e2e">
+<meta name="referrer" content="no-referrer">
+<title>aig remote</title>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<header id="top">
+  <button id="back" class="icon" title="Sessions" hidden>‹</button>
+  <div id="title-box">
+    <div id="title">aig remote</div>
+    <div id="subtitle"></div>
+  </div>
+  <span id="state" class="chip" hidden></span>
+</header>
+<div id="banner" hidden></div>
+
+<main id="pair" class="screen" hidden>
+  <h2>Pair this device</h2>
+  <p>Run <code>/remote</code> in aig and scan the QR code, or paste the relay token:</p>
+  <form id="pair-form">
+    <input id="pair-token" type="password" autocomplete="off" placeholder="relay token">
+    <button type="submit">Connect</button>
+  </form>
+  <p id="pair-error" class="error"></p>
+</main>
+
+<main id="list" class="screen" hidden>
+  <div id="sessions"></div>
+  <p id="no-sessions" class="hint" hidden>No live sessions. Run <code>/remote</code> in aig.</p>
+</main>
+
+<main id="chat" class="screen" hidden>
+  <div id="transcript"></div>
+  <div id="live" hidden></div>
+  <div id="notices"></div>
+  <div id="footer-line" class="hint"></div>
+</main>
+
+<section id="dock" hidden>
+  <div id="approval" hidden></div>
+  <div id="queued" class="hint" hidden></div>
+  <form id="composer">
+    <button id="stdin-toggle" type="button" class="small" hidden title="Send to the command's stdin">stdin</button>
+    <textarea id="input" rows="1" placeholder="Message aig…" enterkeyhint="send"></textarea>
+    <button id="stop" type="button" class="danger" hidden>Stop</button>
+    <button id="send" type="submit">Send</button>
+  </form>
+</section>
+<script src="app.js"></script>
+</body>
+</html>
