@@ -194,11 +194,11 @@ func runRoot(cmd *cobra.Command, args []string) error {
 	}
 	model.SetCheckpoints(rt.checkpoints)
 
-	p := tea.NewProgram(
-		model,
-		tea.WithAltScreen(),
-		tea.WithMouseCellMotion(),
-	)
+	opts := []tea.ProgramOption{tea.WithAltScreen()}
+	if !tui.MouseSelect(config.LoadFileConfig().Mouse) {
+		opts = append(opts, tea.WithMouseCellMotion())
+	}
+	p := tea.NewProgram(model, opts...)
 
 	logger.L.Debug("entering TUI event loop")
 	if _, err := p.Run(); err != nil {

@@ -142,6 +142,13 @@ On first launch, `aig` generates a default `config.json` at:
 - `/plan [task]` turns on **plan mode**: the agent can only read and search, then replies with a numbered plan. `/go` approves it and the agent implements it; `/plan off` leaves plan mode.
 - To remove old checkpoint refs: `git for-each-ref --format='%(refname)' refs/aig/ | xargs -n1 git update-ref -d`
 
+### Display
+- `?` (empty input) or `/help` opens the help panel; type to filter, Enter inserts the command, Esc closes.
+- `/theme dark|light|auto` switches colors; `"theme": "light"` in config keeps it (auto follows the terminal background).
+- `/mouse select` turns off mouse reporting so the terminal selects text natively (and Quick Edit works in the classic Windows console); scroll with PgUp/PgDn. `/mouse scroll` (default) makes the wheel scroll the conversation; hold Shift to select. `"mouse": "select"` in config keeps it.
+- Each turn ends with a summary line: time, tool calls, and tokens in / out (`~` = estimated).
+- On Windows, use Windows Terminal: the classic console can't draw emoji (aig shows a tip when it detects it).
+
 ### Project context & instructions
 On startup aig builds a context block that is appended to the system prompt of every request (never stored in the session):
 - **Environment**: working dir, git root and branch, OS (with Bazzite/ostree hints), date, detected stack (`go.mod`, `package.json`, …), and useful CLI tools on PATH.
