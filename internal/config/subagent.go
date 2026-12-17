@@ -21,7 +21,8 @@ const SubagentKeyEnv = "AIG_SUBAGENT_API_KEY"
 //	  "base_url": "http://localhost:8000/v1" // NIM only
 //	}
 //
-// $AIG_SUBAGENT_API_KEY takes precedence over api_key.
+// $AIG_SUBAGENT_API_KEY takes precedence over api_key. api_key may be a
+// keychain reference ("keyring:subagent", see `aig key set subagent`).
 type SubagentConfig struct {
 	Provider string `json:"provider,omitempty"`
 	Model    string `json:"model,omitempty"`
@@ -83,17 +84,19 @@ func ResolveSubagent(fc *FileConfig, sessionProvider, sessionModel string) (spec
 	if fc != nil && fc.Subagent != nil {
 		sc = *fc.Subagent
 	}
-	envKey := strings.TrimSpace(os.Getenv(SubagentKeyEnv))
-	if envKey != "" {
-		sc.APIKey = envKey
-	}
+	// The key: $AIG_SUBAGENT_API_KEY, then api_key (plain or a keyring:
+	// reference), then a keychain entry "subagent" saved by `aig key set`.
+	slot, _ := LookupKeySlot("subagent")
+	key := ResolveKey(slot, fc)
+	sc.APIKey = key.Value
+	keyErr := key.Err
 	sc.Provider = strings.TrimSpace(sc.Provider)
 	sc.Model = strings.TrimSpace(sc.Model)
 	sc.APIKey = strings.TrimSpace(sc.APIKey)
 	sc.BaseURL = strings.TrimSpace(sc.BaseURL)
 	rpm := sc.RPM
 	sc.RPM = 0 // rpm alone doesn't need a client of its own
-	if sc == (SubagentConfig{}) {
+	if sc == (SubagentConfig{}) && keyErr == nil {
 		return SubagentSpec{}, false, nil
 	}
 	if fc == nil {
@@ -121,6 +124,9 @@ func ResolveSubagent(fc *FileConfig, sessionProvider, sessionModel string) (spec
 	}
 	if sc.BaseURL != "" && prov != ProviderNIM {
 		return spec, true, fmt.Errorf("subagent: base_url is only supported for nim, not %s", prov)
+	}
+	if keyErr != nil {
+		return spec, true, fmt.Errorf("subagent: %w", keyErr)
 	}
 
 	if sc.APIKey != "" {

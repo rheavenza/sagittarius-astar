@@ -34,4 +34,9 @@ Architecture, rules and quirks for AI agents now live in [`AGENTS.md`](AGENTS.md
 
 5. **Review bug-fix pass (`fix/review-bugfixes`)** — see `FIXES.md` for the full list (protocol correctness, process-group kills, approvals, MCP hardening, tests).
 
+6. **API keys in the OS keychain (`aig key`)**
+   - **`internal/secrets`**: go-keyring wrapper (service `aig`), 5 s timeout per call (a Secret Service D-Bus activation can hang), 30 s lookup cache, `ErrNotFound` / `ErrUnavailable`, `AIG_NO_KEYRING=1`. Tests swap in `secrets.MapStore`; `config` and `tui` tests and the `cmd/aig` subprocess tests never touch the real keychain.
+   - **`config/keys.go`**: `KeySlots` (gemini, deepseek, nim, subagent), `ResolveKey` (env > config ref/plain > implicit keychain entry), `SaveKey` (reads back before editing config), `DeleteKey`, `MigrateKeys`.
+   - **`config/configedit.go`**: `SetConfigValue` edits one field of config.json keeping key order and unknown fields (atomic write), never re-marshalling FileConfig.
+
 ---
