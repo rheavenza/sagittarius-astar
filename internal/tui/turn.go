@@ -78,6 +78,7 @@ func (m *Model) startTurn() tea.Cmd {
 	}
 
 	fc := config.LoadFileConfig()
+	m.refreshSubagent(fc)
 	m.agent.SetContextWindow(llm.ContextWindow(m.activeModel, fc.ContextWindows))
 
 	ctx, cancel := context.WithCancel(context.Background())

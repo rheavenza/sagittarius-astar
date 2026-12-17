@@ -91,6 +91,7 @@ type Checkpointer interface {
 type Agent struct {
 	mu             sync.Mutex
 	provider       llm.Provider
+	subagent       subagentClient // client for subagents; zero = share provider
 	contextBlock   string
 	sudoPassword   string
 	mcp            *mcp.Registry
@@ -166,6 +167,29 @@ func (a *Agent) SetProvider(p llm.Provider) {
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	a.provider = p
+}
+
+// SetSubagentProvider sets the client subagents (explore) use, labelled
+// "provider:model" for notices. A nil p makes them share the main client.
+// A non-nil err is a broken subagent configuration: subagents then share
+// the main client and report err once per turn as a warning.
+func (a *Agent) SetSubagentProvider(p llm.Provider, label string, err error) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	a.subagent = subagentClient{provider: p, label: label, err: err}
+}
+
+// subagentClient is what SetSubagentProvider stored.
+type subagentClient struct {
+	provider llm.Provider
+	label    string
+	err      error
+}
+
+func (a *Agent) subagentClient() subagentClient {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	return a.subagent
 }
 
 // Provider returns the current model client.
@@ -333,6 +357,12 @@ type turn struct {
 	compactFailed bool   // a summary request failed: don't retry this turn
 	compactWarned bool   // "nothing to compact" was reported this turn
 
+	// ownProvider marks a subagent turn on its own client: its token counts
+	// say nothing about the main model's tokenizer, so they don't calibrate
+	// the context budget.
+	ownProvider bool
+	// subErrShown: the broken-subagent-config warning was shown this turn.
+	subErrShown bool
 	// sub marks an explore subagent turn: it never asks for approval and
 	// only gets toolDefs.
 	sub bool
@@ -494,7 +524,7 @@ func (t *turn) stream(ctx context.Context) (text, reasoning string, calls []llm.
 	if res.err != nil {
 		return "", "", nil, res.err
 	}
-	if usage.InputTokens > 0 {
+	if usage.InputTokens > 0 && !t.ownProvider {
 		t.a.budget.calibrate(rawEstimate, usage.InputTokens)
 	}
 	if !t.sub {

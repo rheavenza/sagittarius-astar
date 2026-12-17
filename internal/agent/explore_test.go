@@ -213,3 +213,67 @@ func TestProjectOverviewOfferedOnlyWithIndex(t *testing.T) {
 		t.Error("not offered once the index exists")
 	}
 }
+
+func TestExploreUsesSubagentProvider(t *testing.T) {
+	dir := t.TempDir()
+	mainP := &fakeProvider{replies: []reply{
+		{calls: []llm.ToolCall{exploreCall("q")}},
+		{tokens: []string{"main answer"}},
+	}}
+	subP := &fakeProvider{replies: []reply{{tokens: []string{"sub answer"}}}}
+	a := New(Options{Provider: mainP, WorkspaceRoot: dir})
+	a.SetSubagentProvider(subP, "nim:sub-model", nil)
+
+	evs, msgs := collect(t, a.Run(context.Background(), user("go")), nil)
+	if d := done(t, evs); d.Err != nil {
+		t.Fatal(d.Err)
+	}
+	if len(mainP.requests) != 2 || len(subP.requests) != 1 {
+		t.Fatalf("main got %d requests, sub got %d", len(mainP.requests), len(subP.requests))
+	}
+	if !strings.Contains(msgs[1].Content, "sub answer") {
+		t.Errorf("explore result = %q", msgs[1].Content)
+	}
+	if !slices.ContainsFunc(notices(evs), func(s string) bool { return strings.Contains(s, "explore on nim:sub-model") }) {
+		t.Errorf("notices = %v", notices(evs))
+	}
+}
+
+func TestExploreFallsBackOnBrokenSubagentConfig(t *testing.T) {
+	dir := t.TempDir()
+	p := &fakeProvider{replies: []reply{
+		{calls: []llm.ToolCall{exploreCall("q1"), {ID: "e2", Name: "explore", Args: map[string]any{"question": "q2"}}}},
+		{tokens: []string{"a1"}},
+		{tokens: []string{"a2"}},
+		{tokens: []string{"done"}},
+	}}
+	a := New(Options{Provider: p, WorkspaceRoot: dir})
+	a.SetSubagentProvider(nil, "deepseek:x", fmt.Errorf("subagent: missing API key"))
+
+	evs, _ := collect(t, a.Run(context.Background(), user("go")), nil)
+	if d := done(t, evs); d.Err != nil {
+		t.Fatal(d.Err)
+	}
+	if len(p.requests) != 4 {
+		t.Fatalf("main client got %d requests, want 4", len(p.requests))
+	}
+	warned := 0
+	for _, n := range notices(evs) {
+		if strings.Contains(n, "missing API key") && strings.Contains(n, "using the main model") {
+			warned++
+		}
+	}
+	if warned != 1 {
+		t.Errorf("warned %d times, want once per turn: %v", warned, notices(evs))
+	}
+}
+
+func notices(evs []Event) []string {
+	var out []string
+	for _, ev := range evs {
+		if n, ok := ev.(NoticeEvent); ok {
+			out = append(out, n.Text)
+		}
+	}
+	return out
+}

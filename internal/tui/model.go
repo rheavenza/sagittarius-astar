@@ -108,6 +108,9 @@ type Model struct {
 	// providerFingerprint is provider|model|baseURL|apiKey of the live
 	// provider, so the client is only rebuilt when one of those changes.
 	providerFingerprint string
+	// subagentFingerprint identifies the subagent client last handed to the
+	// agent ("" = none / sharing the main client); see refreshSubagent.
+	subagentFingerprint string
 
 	// UI components
 	textarea           textarea.Model

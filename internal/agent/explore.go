@@ -63,10 +63,16 @@ func (t *turn) explore(ctx context.Context, call llm.ToolCall) outcome {
 
 	t.emit(ToolStartEvent{Call: call, Auto: true})
 
+	provider, own := t.subagentProvider()
+	if own {
+		t.emit(NoticeEvent{Level: NoticeInfo, Text: "  ↳ explore on " + t.a.subagentClient().label})
+	}
+
 	ch := make(chan Event, 64)
 	sub := &turn{
 		a:            t.a,
-		provider:     t.provider,
+		provider:     provider,
+		ownProvider:  own,
 		contextBlock: t.a.contextBlockSnapshot(),
 		history: []llm.Message{
 			{Role: llm.RoleSystem, Content: explorePrompt},
@@ -109,6 +115,24 @@ func (t *turn) explore(ctx context.Context, call llm.ToolCall) outcome {
 		answer = "(the explore subagent returned no answer)"
 	}
 	return outcome{result: fmt.Sprintf("%s\n\n(explore subagent: %d tool calls in %d rounds; its tool output is not in your context — read files yourself before editing them)", answer, res.uses, res.rounds)}
+}
+
+// subagentProvider picks the client for a subagent: the configured
+// subagent client, else the turn's own. A broken subagent configuration is
+// reported once per turn and falls back to the turn's client.
+func (t *turn) subagentProvider() (p llm.Provider, own bool) {
+	sc := t.a.subagentClient()
+	if sc.err != nil {
+		if !t.subErrShown {
+			t.subErrShown = true
+			t.emit(NoticeEvent{Level: NoticeWarn, Text: "Subagent config: " + sc.err.Error() + "; using the main model."})
+		}
+		return t.provider, false
+	}
+	if sc.provider == nil {
+		return t.provider, false
+	}
+	return sc.provider, true
 }
 
 // runSub is the subagent loop: like run, but it returns the final text

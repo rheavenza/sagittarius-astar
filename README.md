@@ -222,6 +222,21 @@ Put the project's checks in `.aig/config.json` (working directory or git root). 
 - Tool calling depends on the model: check its card on build.nvidia.com. Models without tool support may reject requests that include tools.
 - Mid-conversation system messages are folded into user turns, since many open-model chat templates reject them.
 
+### Subagents on their own key
+Subagents (`explore`) use the session's client by default, so their requests count against the same rate limit (hosted NIM allows 40 requests per minute). A `subagent` block gives them their own client:
+
+```json
+"subagent": {
+  "provider": "nim",
+  "model": "meta/llama-3.3-70b-instruct",
+  "api_key": "nvapi-..."
+}
+```
+
+- Every field is optional. `provider` defaults to the session's provider. `model` defaults to the session's model on the same provider, else that provider's default model. `api_key` defaults to the provider's usual key, and `AIG_SUBAGENT_API_KEY` overrides it. `base_url` (NIM only) points subagents at a self-hosted NIM.
+- Setting only `api_key` (or only `AIG_SUBAGENT_API_KEY`) keeps the session's provider and model and just moves subagent traffic to the second key.
+- Changes are picked up at the next message. A broken block (unknown provider, missing key) shows a warning and subagents fall back to the session's client.
+
 ### Per-directory prompt (`./aig.md`)
 If the working directory contains `aig.md`, aig asks once before using it as the system prompt, and remembers the approval (by content hash) in `~/.config/aig/trusted_prompts.json`. If the file changes, aig asks again.
 

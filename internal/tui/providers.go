@@ -48,6 +48,37 @@ func (m *Model) buildProvider(provider, model string) (llm.Provider, error) {
 	return p, nil
 }
 
+// refreshSubagent gives the agent the subagent client for the current
+// config and session model, rebuilding it only when something changed (an
+// edited key, a /model switch the subagent follows).
+func (m *Model) refreshSubagent(fc *config.FileConfig) {
+	spec, ok, err := config.ResolveSubagent(fc, m.activeProvider, m.activeModel)
+	fp := ""
+	switch {
+	case !ok:
+	case err != nil:
+		fp = "err|" + err.Error()
+	default:
+		fp = spec.Fingerprint()
+	}
+	if fp == m.subagentFingerprint {
+		return
+	}
+	m.subagentFingerprint = fp
+	switch {
+	case !ok:
+		m.agent.SetSubagentProvider(nil, "", nil)
+	case err != nil:
+		m.agent.SetSubagentProvider(nil, spec.Label(), err)
+	default:
+		p, err := spec.Build()
+		if err != nil {
+			err = fmt.Errorf("subagent: %w", err)
+		}
+		m.agent.SetSubagentProvider(p, spec.Label(), err)
+	}
+}
+
 // openModelPicker starts building the /model picker. For NIM it fetches the
 // live catalog from the endpoint (hosted or self-hosted) in the background;
 // other providers use the built-in list immediately.

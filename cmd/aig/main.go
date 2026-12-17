@@ -427,6 +427,14 @@ func setup() (_ *runtime, err error) {
 		}
 	}
 	ag.SetContextWindow(llm.ContextWindow(cfg.Model, fc.ContextWindows))
+	if sp, label, _, err := config.SubagentClient(fc, string(cfg.Provider), cfg.Model); sp != nil || err != nil {
+		ag.SetSubagentProvider(sp, label, err)
+		if err != nil {
+			logger.L.Warn("subagent config ignored", "error", err)
+		} else {
+			logger.L.Info("subagents use their own client", "model", label)
+		}
+	}
 
 	rt.cfg, rt.session, rt.provider, rt.agent, rt.checkpoints = cfg, activeSession, provider, ag, checkpoints
 	rt.prices = fc.Prices
