@@ -162,6 +162,9 @@ type Model struct {
 	// App version string
 	appVersion string
 
+	// remote mirrors the session to a phone (remote.go); nil when off.
+	remote *remoteState
+
 	// showHelp displays the help panel over the conversation (help.go).
 	showHelp   bool
 	helpFilter string
@@ -247,6 +250,9 @@ func NewModel(ag *agent.Agent, activeSession *session.Session, defaultSystemProm
 		prompts:             loadPromptHistory(promptHistoryPath()),
 	}
 	m.mouseSelect = MouseSelect(m.fileConfig.Mouse)
+	if config.RemoteSettings(m.fileConfig).Auto {
+		m.startRemote()
+	}
 	if classicConsole() {
 		m.notices = append(m.notices, "Tip: this is the classic Windows console, which can't draw emoji and some colors. "+
 			"Windows Terminal renders aig properly (winget install Microsoft.WindowsTerminal).")
@@ -260,10 +266,14 @@ func NewModel(ag *agent.Agent, activeSession *session.Session, defaultSystemProm
 
 // Init satisfies tea.Model.
 func (m Model) Init() tea.Cmd {
+	var cmds []tea.Cmd
 	if m.mouseSelect {
-		return mouseCmd(true)
+		cmds = append(cmds, mouseCmd(true))
 	}
-	return nil
+	if m.remote != nil { // "remote": {"auto": true}
+		cmds = append(cmds, waitRemote(m.remote.host))
+	}
+	return tea.Batch(cmds...)
 }
 
 // Update is the central message dispatcher.
@@ -272,6 +282,7 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	// Heights depend on what is rendered (state, wrapped labels, status
 	// bar), so re-measure after every update.
 	concreteModel.recalculateDimensions()
+	concreteModel.syncRemote()
 	return concreteModel, cmd
 }
 
@@ -289,6 +300,9 @@ func (m Model) update(msg tea.Msg) (Model, tea.Cmd) {
 
 	case quickEditMsg:
 		return m, nil
+
+	case remoteMsg:
+		return m.handleRemote(msg)
 
 	case modeApplyMsg:
 		if msg.seq == m.modeSeq {
@@ -372,6 +386,7 @@ func (m Model) update(msg tea.Msg) (Model, tea.Cmd) {
 						"/provider",
 						"/quit",
 						"/redo",
+						"/remote",
 						"/summarize",
 						"/undo",
 					}
@@ -489,6 +504,12 @@ func (m Model) update(msg tea.Msg) (Model, tea.Cmd) {
 					// Help manual
 					if input == "/help" || input == "/?" {
 						m.openHelp()
+						break
+					}
+
+					// Remote control
+					if input == "/remote" || strings.HasPrefix(input, "/remote ") {
+						cmds = append(cmds, m.remoteCommand(strings.TrimSpace(strings.TrimPrefix(input, "/remote"))))
 						break
 					}
 
@@ -1109,6 +1130,7 @@ func cleanTitle(raw, query string) string {
 // (used during window resize). When false, the viewport scrolls to the bottom
 // (used when loading a new session).
 func (m *Model) loadHistory(history []llm.Message, keepScroll bool) {
+	m.markRemoteDirty()
 	m.outputLines = nil
 	m.history = history
 	for _, n := range m.notices {

@@ -173,6 +173,9 @@ Prerequisite for headless mode, subagents and proper tests.
   messages, every word must match, snippet under the selected row); `aig --list-sessions [query]`
   (text or json, exit 1 when nothing matches). `aig --resume <id>` with a space now works, and
   `/load <id>` switches to the session's provider and model like the picker.
+- ✅ Remote control: `/remote` mirrors the live TUI session to a phone through `aig relay` (an
+  always-on tailnet machine; Tailscale/loopback only, token auth, QR pairing). Messages, approvals
+  (incl. sudo), Stop and stdin from the phone; several sessions and machines per relay.
 - ⬜ Real isolation for commands (bubblewrap / Landlock / distrobox).
 - ⬜ Proper search API (SearXNG / Brave), HTML → markdown, parallel read-only tools.
 - ⬜ API keys in KWallet / libsecret; per-folder command allowlists.

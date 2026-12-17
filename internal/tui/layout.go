@@ -242,6 +242,13 @@ func (m Model) statusBar() string {
 		statusText = "● ready"
 	}
 	sub := lipgloss.NewStyle().Foreground(colorSubtext)
+	if m.remote != nil {
+		if m.remote.connected {
+			statusText += lipgloss.NewStyle().Foreground(colorGreen).Render(" · 📡")
+		} else {
+			statusText += sub.Render(" · 📡…")
+		}
+	}
 	if !m.viewport.AtBottom() {
 		statusText += sub.Render(" · ↓ more below (PgDn, Ctrl+End)")
 	}

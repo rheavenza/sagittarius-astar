@@ -32,6 +32,7 @@ var helpEntries = []helpEntry{
 	{"Approvals", "a", "Apply & accept all edits, or always allow this tool"},
 	{"Files", "@path", "Attach a file or directory (@f.go:10-40 for a range)"},
 	{"Session", "/new", "Start a fresh conversation"},
+	{"Session", "/remote [on|off|qr]", "Control this session from your phone (relay: `aig relay`)"},
 	{"Session", "/history [query]", "Pick a saved conversation; type to search names and messages"},
 	{"Session", "/load [id]", "Resume a conversation (no id: picker)"},
 	{"Session", "/save <name>", "Rename this conversation"},
