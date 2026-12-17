@@ -11,6 +11,9 @@ CMD        := ./cmd/aig
 BIN_DIR    := bin
 
 ifeq ($(OS),Windows_NT)
+  # Pin cmd.exe: make would otherwise pick up an sh.exe on PATH (Git Bash),
+  # and the commands below are written for cmd.
+  SHELL    := cmd.exe
   EXE      := .exe
   NULLDEV  := NUL
   RMDIR    := if exist $(BIN_DIR) rmdir /s /q $(BIN_DIR)
