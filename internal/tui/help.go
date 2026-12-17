@@ -50,6 +50,7 @@ var helpEntries = []helpEntry{
 	{"Safety net", "/checkpoints", "List checkpoints"},
 	{"Model", "/model [id]", "List or switch models (keeps history)"},
 	{"Model", "/models [filter]", "Pick from the provider's live model list (NIM)"},
+	{"Model", "/subagent [model|reset]", "Show or set the subagents' model (provider:model; own key in config)"},
 	{"Model", "/provider [name]", "List or switch providers (keeps history)"},
 	{"Model", "/persona [name]", "List or switch the system prompt persona"},
 	{"Project", "/summarize [go|stop|show]", "Cached project summary (preview cost, run, cancel, view)"},

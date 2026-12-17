@@ -123,7 +123,9 @@ func (t *turn) explore(ctx context.Context, call llm.ToolCall) outcome {
 	t.emit(ToolStartEvent{Call: call, Auto: true})
 
 	provider, own := t.subagentProvider()
+	subModel := ""
 	if own {
+		_, subModel, _ = strings.Cut(t.a.subagentClient().label, ":")
 		t.emit(NoticeEvent{Level: NoticeInfo, Text: "  ↳ " + tag + " on " + t.a.subagentClient().label})
 	}
 
@@ -132,6 +134,7 @@ func (t *turn) explore(ctx context.Context, call llm.ToolCall) outcome {
 		a:            t.a,
 		provider:     provider,
 		ownProvider:  own,
+		subModel:     subModel,
 		contextBlock: t.a.contextBlockSnapshot(),
 		history: []llm.Message{
 			{Role: llm.RoleSystem, Content: explorePrompt},
@@ -157,6 +160,8 @@ func (t *turn) explore(ctx context.Context, call llm.ToolCall) outcome {
 		switch e := ev.(type) {
 		case ToolStartEvent:
 			t.emit(NoticeEvent{Level: NoticeInfo, Text: "  ↳ " + tag + ": " + describeCall(e.Call)})
+		case UsageEvent: // the subagent's tokens and cost
+			t.emit(e)
 		case NoticeEvent: // rate-limit waits, retries
 			e.Text = "  ↳ " + tag + ": " + e.Text
 			t.emit(e)

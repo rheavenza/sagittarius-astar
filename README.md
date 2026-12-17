@@ -236,6 +236,7 @@ Subagents (`explore`) use the session's client by default, so their requests cou
 - Every field is optional. `provider` defaults to the session's provider. `model` defaults to the session's model on the same provider, else that provider's default model. `api_key` defaults to the provider's usual key, and `AIG_SUBAGENT_API_KEY` overrides it. `base_url` (NIM only) points subagents at a self-hosted NIM.
 - Setting only `api_key` (or only `AIG_SUBAGENT_API_KEY`) keeps the session's provider and model and just moves subagent traffic to the second key.
 - `rpm` sets the subagent key's requests-per-minute limit, overriding `rate_limits` (below).
+- `/subagent` shows what subagents will use; their tokens and cost (at their own model's price) are included in the turn footer.
 - Changes are picked up at the next message. A broken block (unknown provider, missing key) shows a warning and subagents fall back to the session's client.
 
 ### Rate limits
@@ -308,7 +309,8 @@ aig -r -p "and now the tests"            # continue the latest session
 - `--output-format json` prints one object: `result`, `is_error`, `error`,
   `session_id`, `usage` (summed over requests), `cost_usd` (list price;
   absent when the model's price is unknown), `requests`, `tool_calls`,
-  `denied`, `duration_ms`. `stream-json` usage events carry `cost_usd` too.
+  `denied`, `duration_ms`. `stream-json` usage events carry `cost_usd` too;
+  a subagent's events also carry `"subagent": true` (and `model` when it runs on its own client).
 - Exit codes: `0` success, `1` error (provider failure, tool-round limit),
   `130` interrupted. `-q` hides tool activity and notices.
 
@@ -357,6 +359,7 @@ From the phone you can send messages (queued while a turn runs) and `/new`, `/cl
 | `/model` | List available models for the current active provider |
 | `/model <id>` | Switch the active model on-the-fly (keeps conversation history) |
 | `/models [filter]` | Pick a model from the provider's live list (NIM fetches its catalog), e.g. `/models qwen` |
+| `/subagent [model\|reset]` | Show which client, key and rate limit subagents use; `/subagent nim:qwen/qwen3-coder` sets their model for this session, `reset` goes back to the config |
 | `/undo` / `/redo` | Revert / re-apply the agent's last turn of file changes |
 | `/diff` | Show all changes since the session's first checkpoint |
 | `/checkpoints` | List workspace checkpoints |

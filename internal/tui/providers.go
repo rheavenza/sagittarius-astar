@@ -58,6 +58,7 @@ func (m *Model) buildProvider(provider, model string) (llm.Provider, error) {
 // config and session model, rebuilding it only when something changed (an
 // edited key, a /model switch the subagent follows).
 func (m *Model) refreshSubagent(fc *config.FileConfig) {
+	fc = m.subagentFileConfig(fc)
 	spec, ok, err := config.ResolveSubagent(fc, m.activeProvider, m.activeModel)
 	fp := ""
 	switch {

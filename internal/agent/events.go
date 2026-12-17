@@ -89,6 +89,12 @@ type UsageEvent struct {
 	Usage    llm.Usage
 	Reported bool // false: InputTokens is aig's estimate, not the API's count
 	Window   int
+	// Sub marks a subagent's request: it counts toward tokens and cost but
+	// says nothing about the main context (Window is 0).
+	Sub bool
+	// Model is the model that served a subagent request on its own client
+	// (price it with this model); "" = the session's model.
+	Model string
 }
 
 // DoneEvent is always the last event of a turn.

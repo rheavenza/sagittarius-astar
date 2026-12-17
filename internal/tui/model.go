@@ -111,6 +111,9 @@ type Model struct {
 	// subagentFingerprint identifies the subagent client last handed to the
 	// agent ("" = none / sharing the main client); see refreshSubagent.
 	subagentFingerprint string
+	// subagentOverride is this session's /subagent model ("provider:model"
+	// or a model id), applied over the config's subagent block.
+	subagentOverride string
 
 	// UI components
 	textarea           textarea.Model
@@ -390,6 +393,7 @@ func (m Model) update(msg tea.Msg) (Model, tea.Cmd) {
 						"/quit",
 						"/redo",
 						"/remote",
+						"/subagent",
 						"/summarize",
 						"/undo",
 					}
@@ -780,6 +784,9 @@ func (m Model) update(msg tea.Msg) (Model, tea.Cmd) {
 						return nm, cmd
 					}
 					if nm, cmd, ok := m.handleSummarizeCommand(input); ok {
+						return nm, cmd
+					}
+					if nm, cmd, ok := m.handleSubagentCommand(input); ok {
 						return nm, cmd
 					}
 

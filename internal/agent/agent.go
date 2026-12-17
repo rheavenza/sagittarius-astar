@@ -361,6 +361,8 @@ type turn struct {
 	// say nothing about the main model's tokenizer, so they don't calibrate
 	// the context budget.
 	ownProvider bool
+	// subModel is the model of a subagent turn on its own client.
+	subModel string
 	// subErrShown: the broken-subagent-config warning was shown this turn.
 	subErrShown atomic.Bool
 	// sub marks an explore subagent turn: it never asks for approval and
@@ -534,6 +536,8 @@ func (t *turn) stream(ctx context.Context) (text, reasoning string, calls []llm.
 			est.InputTokens = int(float64(rawEstimate) * factor) // provider didn't report
 		}
 		t.emit(UsageEvent{Usage: est, Reported: usage.InputTokens > 0, Window: window})
+	} else if usage.InputTokens > 0 || usage.OutputTokens > 0 {
+		t.emit(UsageEvent{Usage: usage, Reported: true, Sub: true, Model: t.subModel})
 	}
 
 	// Reasoning the provider returned must be stored verbatim (DeepSeek

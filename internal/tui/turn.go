@@ -88,6 +88,7 @@ func (m *Model) startTurn() tea.Cmd {
 	m.events = m.agent.Run(ctx, m.history)
 	m.stream = newStreamState()
 	m.stats.begin(llm.PriceFor(m.activeModel, fc.Prices))
+	m.stats.prices = fc.Prices
 	m.appState = stateStreaming
 	m.textarea.Placeholder = turnPlaceholder // the input stays usable (type-ahead)
 	m.textarea.Focus()
@@ -220,6 +221,9 @@ func (m Model) handleAgentEvent(msg agentEventMsg) (Model, tea.Cmd) {
 
 	case agent.UsageEvent:
 		m.stats.usage(ev)
+		if ev.Sub {
+			return m, next // a subagent's context, not ours
+		}
 		m.ctxUsed = ev.Usage.InputTokens + ev.Usage.OutputTokens
 		m.ctxWindow = ev.Window
 		m.ctxReported = ev.Reported

@@ -222,7 +222,7 @@ func TestExploreUsesSubagentProvider(t *testing.T) {
 		{calls: []llm.ToolCall{exploreCall("q")}},
 		{tokens: []string{"main answer"}},
 	}}
-	subP := &fakeProvider{replies: []reply{{tokens: []string{"sub answer"}}}}
+	subP := &fakeProvider{replies: []reply{{tokens: []string{"sub answer"}, usage: llm.Usage{InputTokens: 700, OutputTokens: 30}}}}
 	a := New(Options{Provider: mainP, WorkspaceRoot: dir})
 	a.SetSubagentProvider(subP, "nim:sub-model", nil)
 
@@ -235,6 +235,15 @@ func TestExploreUsesSubagentProvider(t *testing.T) {
 	}
 	if !strings.Contains(msgs[1].Content, "sub answer") {
 		t.Errorf("explore result = %q", msgs[1].Content)
+	}
+	var subUsage []UsageEvent
+	for _, ev := range evs {
+		if u, ok := ev.(UsageEvent); ok && u.Sub {
+			subUsage = append(subUsage, u)
+		}
+	}
+	if len(subUsage) != 1 || subUsage[0].Model != "sub-model" || subUsage[0].Usage.InputTokens != 700 {
+		t.Errorf("subagent usage events = %+v", subUsage)
 	}
 	if !slices.ContainsFunc(notices(evs), func(s string) bool { return strings.Contains(s, "explore on nim:sub-model") }) {
 		t.Errorf("notices = %v", notices(evs))

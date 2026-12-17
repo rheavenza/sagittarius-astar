@@ -28,11 +28,13 @@ type turnStats struct {
 	sessIn, sessOut int // whole session (this run of aig)
 	sessTurns       int
 
-	price        llm.Price // of the turn's model
-	priced       bool      // price is known
-	cost         float64   // this turn, USD
-	sessCost     float64   // priced requests of the session
-	sessUnpriced bool      // some session request had no known price
+	price        llm.Price            // of the turn's model
+	priced       bool                 // price is known
+	cost         float64              // this turn, USD
+	sessCost     float64              // priced requests of the session
+	sessUnpriced bool                 // some session request had no known price
+	turnUnpriced bool                 // some request of this turn (a subagent's) had no known price
+	prices       map[string]llm.Price // config overrides, for subagent models
 }
 
 // begin resets the per-turn counters; price is the turn's model price
@@ -40,16 +42,21 @@ type turnStats struct {
 func (s *turnStats) begin(price llm.Price, ok bool) {
 	s.start = time.Now()
 	s.tools, s.in, s.out, s.cached, s.estimated = 0, 0, 0, 0, false
-	s.price, s.priced, s.cost = price, ok, 0
+	s.price, s.priced, s.cost, s.turnUnpriced = price, ok, 0, false
 }
 
 func (s *turnStats) usage(ev agent.UsageEvent) {
-	if s.priced {
-		c := s.price.Cost(ev.Usage)
+	price, priced := s.price, s.priced
+	if ev.Model != "" {
+		price, priced = llm.PriceFor(ev.Model, s.prices)
+	}
+	if priced {
+		c := price.Cost(ev.Usage)
 		s.cost += c
 		s.sessCost += c
 	} else {
 		s.sessUnpriced = true
+		s.turnUnpriced = true
 	}
 	s.in += ev.Usage.InputTokens
 	s.out += ev.Usage.OutputTokens
@@ -86,6 +93,9 @@ func (s *turnStats) footer(now time.Time) string {
 		}
 		parts = append(parts, tok)
 		if s.priced {
+			if s.turnUnpriced {
+				approx = "≥"
+			}
 			parts = append(parts, approx+fmtCost(s.cost))
 		}
 		if s.sessTurns > 1 && s.sessIn > s.in {
