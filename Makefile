@@ -1,44 +1,72 @@
 # Makefile for Sagittarius A* (aig)
+#
+# Works with GNU make on Linux/macOS (sh) and on Windows (cmd.exe, e.g. make
+# from scoop/choco/winget without a Unix shell on PATH). Recipes avoid
+# shell-specific syntax: `go build -o` creates the output directory itself,
+# and cross-compile targets pass GOOS/GOARCH as exported make variables.
 
 BINARY     := aig
 MODULE     := github.com/clitorhea/sagittarius-astar.git
 CMD        := ./cmd/aig
 BIN_DIR    := bin
-VERSION    ?= $(shell git describe --tags --always --dirty 2>/dev/null || echo "dev")
+
+ifeq ($(OS),Windows_NT)
+  # Pin cmd.exe: make would otherwise pick up an sh.exe on PATH (Git Bash),
+  # and the commands below are written for cmd.
+  SHELL    := cmd.exe
+  EXE      := .exe
+  NULLDEV  := NUL
+  RMDIR    := if exist $(BIN_DIR) rmdir /s /q $(BIN_DIR)
+  RUNBIN   := $(BIN_DIR)\$(BINARY)$(EXE)
+  HELP     := findstr /b /c:"\#\# " Makefile
+else
+  EXE      :=
+  NULLDEV  := /dev/null
+  RMDIR    := rm -rf $(BIN_DIR)
+  RUNBIN   := ./$(BIN_DIR)/$(BINARY)
+  HELP     := grep -E '^\#\# ' Makefile | sed 's/\#\# /  /'
+endif
+
+VERSION    ?= $(shell git describe --tags --always --dirty 2>$(NULLDEV) || echo dev)
 LDFLAGS    := -ldflags="-s -w -X main.version=$(VERSION)"
 
-.PHONY: all build build-linux build-windows clean test vet fmt tidy run
+# The race detector needs cgo (a C compiler); skip it where cgo is off,
+# which is the default on Windows without gcc.
+RACE       := $(if $(filter 1,$(shell go env CGO_ENABLED)),-race,)
+
+.PHONY: all build build-linux build-windows build-all clean test vet fmt tidy run help
 
 all: build
 
 ## build: compile for the current host OS/arch
 build:
-	@mkdir -p $(BIN_DIR)
-	go build $(LDFLAGS) -o $(BIN_DIR)/$(BINARY) $(CMD)
-	@echo "✓ Built $(BIN_DIR)/$(BINARY)"
+	go build $(LDFLAGS) -o $(BIN_DIR)/$(BINARY)$(EXE) $(CMD)
+	@echo Built $(BIN_DIR)/$(BINARY)$(EXE)
 
 ## build-linux: cross-compile for Linux (amd64)
+build-linux: export GOOS := linux
+build-linux: export GOARCH := amd64
 build-linux:
-	@mkdir -p $(BIN_DIR)
-	GOOS=linux GOARCH=amd64 go build $(LDFLAGS) -o $(BIN_DIR)/$(BINARY)-linux-amd64 $(CMD)
-	@echo "✓ Built $(BIN_DIR)/$(BINARY)-linux-amd64"
+	go build $(LDFLAGS) -o $(BIN_DIR)/$(BINARY)-linux-amd64 $(CMD)
+	@echo Built $(BIN_DIR)/$(BINARY)-linux-amd64
 
 ## build-windows: cross-compile for Windows (amd64)
+build-windows: export GOOS := windows
+build-windows: export GOARCH := amd64
 build-windows:
-	@mkdir -p $(BIN_DIR)
-	GOOS=windows GOARCH=amd64 go build $(LDFLAGS) -o $(BIN_DIR)/$(BINARY)-windows-amd64.exe $(CMD)
-	@echo "✓ Built $(BIN_DIR)/$(BINARY)-windows-amd64.exe"
+	go build $(LDFLAGS) -o $(BIN_DIR)/$(BINARY)-windows-amd64.exe $(CMD)
+	@echo Built $(BIN_DIR)/$(BINARY)-windows-amd64.exe
 
 ## build-all: cross-compile for all supported targets
 build-all: build-linux build-windows
 
 ## run: build and run the agent (uses GEMINI_API_KEY by default)
 run: build
-	./$(BIN_DIR)/$(BINARY)
+	$(RUNBIN)
 
-## test: run all unit tests
+## test: run all unit tests (with -race when cgo is available)
 test:
-	go test -v -race ./...
+	go test -v $(RACE) ./...
 
 ## vet: run go vet
 vet:
@@ -54,10 +82,10 @@ tidy:
 
 ## clean: remove compiled binaries
 clean:
-	rm -rf $(BIN_DIR)
-	@echo "✓ Cleaned"
+	$(RMDIR)
+	@echo Cleaned
 
 ## help: display this help message
 help:
-	@echo "Sagittarius A* (aig) — Makefile targets:"
-	@grep -E '^## ' Makefile | sed 's/## /  /'
+	$(info Sagittarius A* (aig) - Makefile targets:)
+	@$(HELP)
