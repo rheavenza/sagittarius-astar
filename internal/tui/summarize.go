@@ -57,7 +57,7 @@ func (m *Model) summaryModel() (llm.Provider, string, error) {
 	if err != nil {
 		return nil, "", err
 	}
-	p, err := llm.NewProvider(string(name), ep.APIKey, model, ep.BaseURL)
+	p, err := config.NewProvider(config.LoadFileConfig(), name, model, ep)
 	if err != nil {
 		return nil, "", err
 	}

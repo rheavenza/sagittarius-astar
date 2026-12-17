@@ -7,7 +7,9 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
+	"time"
 
 	"github.com/clitorhea/sagittarius-astar.git/internal/llm"
 	"github.com/clitorhea/sagittarius-astar.git/internal/summary"
@@ -211,5 +213,134 @@ func TestProjectOverviewOfferedOnlyWithIndex(t *testing.T) {
 	}
 	if !offered() {
 		t.Error("not offered once the index exists")
+	}
+}
+
+func TestExploreUsesSubagentProvider(t *testing.T) {
+	dir := t.TempDir()
+	mainP := &fakeProvider{replies: []reply{
+		{calls: []llm.ToolCall{exploreCall("q")}},
+		{tokens: []string{"main answer"}},
+	}}
+	subP := &fakeProvider{replies: []reply{{tokens: []string{"sub answer"}, usage: llm.Usage{InputTokens: 700, OutputTokens: 30}}}}
+	a := New(Options{Provider: mainP, WorkspaceRoot: dir})
+	a.SetSubagentProvider(subP, "nim:sub-model", nil)
+
+	evs, msgs := collect(t, a.Run(context.Background(), user("go")), nil)
+	if d := done(t, evs); d.Err != nil {
+		t.Fatal(d.Err)
+	}
+	if len(mainP.requests) != 2 || len(subP.requests) != 1 {
+		t.Fatalf("main got %d requests, sub got %d", len(mainP.requests), len(subP.requests))
+	}
+	if !strings.Contains(msgs[1].Content, "sub answer") {
+		t.Errorf("explore result = %q", msgs[1].Content)
+	}
+	var subUsage []UsageEvent
+	for _, ev := range evs {
+		if u, ok := ev.(UsageEvent); ok && u.Sub {
+			subUsage = append(subUsage, u)
+		}
+	}
+	if len(subUsage) != 1 || subUsage[0].Model != "sub-model" || subUsage[0].Usage.InputTokens != 700 {
+		t.Errorf("subagent usage events = %+v", subUsage)
+	}
+	if !slices.ContainsFunc(notices(evs), func(s string) bool { return strings.Contains(s, "explore on nim:sub-model") }) {
+		t.Errorf("notices = %v", notices(evs))
+	}
+}
+
+func TestExploreFallsBackOnBrokenSubagentConfig(t *testing.T) {
+	dir := t.TempDir()
+	p := &fakeProvider{replies: []reply{
+		{calls: []llm.ToolCall{exploreCall("q1"), {ID: "e2", Name: "explore", Args: map[string]any{"question": "q2"}}}},
+		{tokens: []string{"a1"}},
+		{tokens: []string{"a2"}},
+		{tokens: []string{"done"}},
+	}}
+	a := New(Options{Provider: p, WorkspaceRoot: dir})
+	a.SetSubagentProvider(nil, "deepseek:x", fmt.Errorf("subagent: missing API key"))
+
+	evs, _ := collect(t, a.Run(context.Background(), user("go")), nil)
+	if d := done(t, evs); d.Err != nil {
+		t.Fatal(d.Err)
+	}
+	if len(p.requests) != 4 {
+		t.Fatalf("main client got %d requests, want 4", len(p.requests))
+	}
+	warned := 0
+	for _, n := range notices(evs) {
+		if strings.Contains(n, "missing API key") && strings.Contains(n, "using the main model") {
+			warned++
+		}
+	}
+	if warned != 1 {
+		t.Errorf("warned %d times, want once per turn: %v", warned, notices(evs))
+	}
+}
+
+func notices(evs []Event) []string {
+	var out []string
+	for _, ev := range evs {
+		if n, ok := ev.(NoticeEvent); ok {
+			out = append(out, n.Text)
+		}
+	}
+	return out
+}
+
+// parallelProvider answers the main turn with two explore calls, and each
+// subagent request only after both subagents are in flight at once.
+type parallelProvider struct {
+	mu      sync.Mutex
+	inSub   int
+	both    chan struct{}
+	overlap bool
+}
+
+func (p *parallelProvider) StreamChat(ctx context.Context, msgs []llm.Message, _ []llm.Tool, ch chan<- string) ([]llm.ToolCall, string, error) {
+	defer close(ch)
+	if strings.Contains(msgs[0].Content, "exploration subagent") {
+		p.mu.Lock()
+		p.inSub++
+		if p.inSub == 2 {
+			close(p.both)
+		}
+		p.mu.Unlock()
+		select {
+		case <-p.both:
+			p.mu.Lock()
+			p.overlap = true
+			p.mu.Unlock()
+		case <-time.After(2 * time.Second):
+		}
+		ch <- "answer to " + msgs[len(msgs)-1].Content
+		return nil, "", nil
+	}
+	if msgs[len(msgs)-1].Role == llm.RoleTool {
+		ch <- "done"
+		return nil, "", nil
+	}
+	return []llm.ToolCall{
+		{ID: "e1", Name: "explore", Args: map[string]any{"question": "q1"}},
+		{ID: "e2", Name: "explore", Args: map[string]any{"question": "q2"}},
+	}, "", nil
+}
+
+func TestExploreCallsRunInParallel(t *testing.T) {
+	p := &parallelProvider{both: make(chan struct{})}
+	a := New(Options{Provider: p, WorkspaceRoot: t.TempDir()})
+	evs, msgs := collect(t, a.Run(context.Background(), user("go")), nil)
+	if d := done(t, evs); d.Err != nil {
+		t.Fatal(d.Err)
+	}
+	if !p.overlap {
+		t.Fatal("the two explore subagents did not run at the same time")
+	}
+	assertAllCallsAnswered(t, msgs)
+	// Results stay in call order, each with its own answer.
+	if msgs[1].ToolCallID != "e1" || !strings.Contains(msgs[1].Content, "answer to q1") ||
+		msgs[2].ToolCallID != "e2" || !strings.Contains(msgs[2].Content, "answer to q2") {
+		t.Fatalf("history = %+v", msgs)
 	}
 }

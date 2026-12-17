@@ -181,8 +181,17 @@ func runHeadless(_ *cobra.Command, args []string) error {
 			res.Usage.Estimated = res.Usage.Estimated || !e.Reported
 			ev := map[string]any{"type": "usage", "input_tokens": e.Usage.InputTokens, "output_tokens": e.Usage.OutputTokens,
 				"cached_tokens": e.Usage.CachedTokens, "reported": e.Reported, "context_window": e.Window}
-			if priced {
-				c := price.Cost(e.Usage)
+			if e.Sub {
+				ev["subagent"] = true
+				delete(ev, "context_window")
+			}
+			p, ok := price, priced
+			if e.Model != "" {
+				ev["model"] = e.Model
+				p, ok = llm.PriceFor(e.Model, rt.prices)
+			}
+			if ok && res.CostUSD != nil {
+				c := p.Cost(e.Usage)
 				*res.CostUSD += c
 				ev["cost_usd"] = c
 			}

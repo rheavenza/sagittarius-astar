@@ -164,7 +164,7 @@ On startup aig builds a context block that is appended to the system prompt of e
 | `edit_file` | Exact replace, `replace_all`, tolerant of whitespace/indentation differences and copied line numbers |
 | `multi_edit` | Several edits to one file, applied atomically with one diff and one confirmation |
 | `repo_map` | Definitions and signatures (with line numbers), grouped by file and ranked by how often they're referenced, cut to a token budget. `dir`, `focus` (paths or symbol names to rank first), `max_tokens` |
-| `explore` | Hands a codebase question to a subagent that starts with a fresh context and has only local read-only tools. Only its answer comes back, so the raw tool output never enters the main context |
+| `explore` | Hands a codebase question to a subagent that starts with a fresh context and has only local read-only tools. Only its answer comes back, so the raw tool output never enters the main context. Several explore calls in one response run in parallel (up to 3 at a time) |
 | `project_overview` | Reads the `/summarize` index: the project overview and folder list, one folder, or one file. Files that changed since are flagged. Offered once an index exists |
 | `run_checks` | Runs the project checks from `.aig/config.json` (only offered when some are configured) |
 
@@ -221,6 +221,30 @@ Put the project's checks in `.aig/config.json` (working directory or git root). 
 - `/model` and `/models <filter>` fetch the live model list from the endpoint, so new catalog models work without an aig update.
 - Tool calling depends on the model: check its card on build.nvidia.com. Models without tool support may reject requests that include tools.
 - Mid-conversation system messages are folded into user turns, since many open-model chat templates reject them.
+
+### Subagents on their own key
+Subagents (`explore`) use the session's client by default, so their requests count against the same rate limit (hosted NIM allows 40 requests per minute). A `subagent` block gives them their own client:
+
+```json
+"subagent": {
+  "provider": "nim",
+  "model": "meta/llama-3.3-70b-instruct",
+  "api_key": "nvapi-..."
+}
+```
+
+- Every field is optional. `provider` defaults to the session's provider. `model` defaults to the session's model on the same provider, else that provider's default model. `api_key` defaults to the provider's usual key, and `AIG_SUBAGENT_API_KEY` overrides it. `base_url` (NIM only) points subagents at a self-hosted NIM.
+- Setting only `api_key` (or only `AIG_SUBAGENT_API_KEY`) keeps the session's provider and model and just moves subagent traffic to the second key.
+- `rpm` sets the subagent key's requests-per-minute limit, overriding `rate_limits` (below).
+- `/subagent` shows what subagents will use; their tokens and cost (at their own model's price) are included in the turn footer.
+- Changes are picked up at the next message. A broken block (unknown provider, missing key) shows a warning and subagents fall back to the session's client.
+
+### Rate limits
+aig keeps each API key under a requests-per-minute limit and waits for a free slot (with a "Rate limit … waiting" notice) instead of running into HTTP 429. Clients on the same key share its budget, so the main agent, subagents and `/summarize` never exceed it together.
+
+- Hosted NIM (build.nvidia.com) defaults to 40 per minute. Other providers and self-hosted NIM have no limit unless you set one.
+- Set limits per provider with `"rate_limits": {"nim": 40, "deepseek": 60}`; `0` turns a limit off.
+- A 429 that still happens (for example from another program using the same key) holds that key's requests until a slot frees up, then the request is retried.
 
 ### Per-directory prompt (`./aig.md`)
 If the working directory contains `aig.md`, aig asks once before using it as the system prompt, and remembers the approval (by content hash) in `~/.config/aig/trusted_prompts.json`. If the file changes, aig asks again.
@@ -285,7 +309,8 @@ aig -r -p "and now the tests"            # continue the latest session
 - `--output-format json` prints one object: `result`, `is_error`, `error`,
   `session_id`, `usage` (summed over requests), `cost_usd` (list price;
   absent when the model's price is unknown), `requests`, `tool_calls`,
-  `denied`, `duration_ms`. `stream-json` usage events carry `cost_usd` too.
+  `denied`, `duration_ms`. `stream-json` usage events carry `cost_usd` too;
+  a subagent's events also carry `"subagent": true` (and `model` when it runs on its own client).
 - Exit codes: `0` success, `1` error (provider failure, tool-round limit),
   `130` interrupted. `-q` hides tool activity and notices.
 
@@ -334,6 +359,7 @@ From the phone you can send messages (queued while a turn runs) and `/new`, `/cl
 | `/model` | List available models for the current active provider |
 | `/model <id>` | Switch the active model on-the-fly (keeps conversation history) |
 | `/models [filter]` | Pick a model from the provider's live list (NIM fetches its catalog), e.g. `/models qwen` |
+| `/subagent [model\|reset]` | Show which client, key and rate limit subagents use; `/subagent nim:qwen/qwen3-coder` sets their model for this session, `reset` goes back to the config |
 | `/undo` / `/redo` | Revert / re-apply the agent's last turn of file changes |
 | `/diff` | Show all changes since the session's first checkpoint |
 | `/checkpoints` | List workspace checkpoints |

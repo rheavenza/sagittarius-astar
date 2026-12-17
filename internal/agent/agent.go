@@ -91,6 +91,7 @@ type Checkpointer interface {
 type Agent struct {
 	mu             sync.Mutex
 	provider       llm.Provider
+	subagent       subagentClient // client for subagents; zero = share provider
 	contextBlock   string
 	sudoPassword   string
 	mcp            *mcp.Registry
@@ -166,6 +167,29 @@ func (a *Agent) SetProvider(p llm.Provider) {
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	a.provider = p
+}
+
+// SetSubagentProvider sets the client subagents (explore) use, labelled
+// "provider:model" for notices. A nil p makes them share the main client.
+// A non-nil err is a broken subagent configuration: subagents then share
+// the main client and report err once per turn as a warning.
+func (a *Agent) SetSubagentProvider(p llm.Provider, label string, err error) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	a.subagent = subagentClient{provider: p, label: label, err: err}
+}
+
+// subagentClient is what SetSubagentProvider stored.
+type subagentClient struct {
+	provider llm.Provider
+	label    string
+	err      error
+}
+
+func (a *Agent) subagentClient() subagentClient {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	return a.subagent
 }
 
 // Provider returns the current model client.
@@ -333,6 +357,14 @@ type turn struct {
 	compactFailed bool   // a summary request failed: don't retry this turn
 	compactWarned bool   // "nothing to compact" was reported this turn
 
+	// ownProvider marks a subagent turn on its own client: its token counts
+	// say nothing about the main model's tokenizer, so they don't calibrate
+	// the context budget.
+	ownProvider bool
+	// subModel is the model of a subagent turn on its own client.
+	subModel string
+	// subErrShown: the broken-subagent-config warning was shown this turn.
+	subErrShown atomic.Bool
 	// sub marks an explore subagent turn: it never asks for approval and
 	// only gets toolDefs.
 	sub bool
@@ -458,7 +490,7 @@ func (t *turn) stream(ctx context.Context) (text, reasoning string, calls []llm.
 		tokenCh := make(chan string, 64)
 		done := make(chan result, 1)
 		go func() {
-			c, r, e := t.provider.StreamChat(llm.WithUsage(ctx, &usage), outgoing, defs, tokenCh)
+			c, r, e := t.provider.StreamChat(llm.WithWaitNotice(llm.WithUsage(ctx, &usage), t.rateWaitNotice), outgoing, defs, tokenCh)
 			done <- result{c, r, e}
 		}()
 
@@ -494,7 +526,7 @@ func (t *turn) stream(ctx context.Context) (text, reasoning string, calls []llm.
 	if res.err != nil {
 		return "", "", nil, res.err
 	}
-	if usage.InputTokens > 0 {
+	if usage.InputTokens > 0 && !t.ownProvider {
 		t.a.budget.calibrate(rawEstimate, usage.InputTokens)
 	}
 	if !t.sub {
@@ -504,6 +536,8 @@ func (t *turn) stream(ctx context.Context) (text, reasoning string, calls []llm.
 			est.InputTokens = int(float64(rawEstimate) * factor) // provider didn't report
 		}
 		t.emit(UsageEvent{Usage: est, Reported: usage.InputTokens > 0, Window: window})
+	} else if usage.InputTokens > 0 || usage.OutputTokens > 0 {
+		t.emit(UsageEvent{Usage: usage, Reported: true, Sub: true, Model: t.subModel})
 	}
 
 	// Reasoning the provider returned must be stored verbatim (DeepSeek
@@ -515,9 +549,18 @@ func (t *turn) stream(ctx context.Context) (text, reasoning string, calls []llm.
 	return split.Content(), reasoning, res.calls, nil
 }
 
+// rateWaitNotice tells the user a request is waiting for the key's
+// requests-per-minute budget (llm.RateLimited).
+func (t *turn) rateWaitNotice(d time.Duration, rpm int) {
+	t.emit(NoticeEvent{Level: NoticeInfo, Text: fmt.Sprintf(
+		"Rate limit (%d requests/min): waiting %s for a free slot…", rpm, d.Round(time.Second))})
+}
+
 // runCalls executes a batch of tool calls. It returns true when the turn is
 // over (aborted); false means "stream again".
 func (t *turn) runCalls(ctx context.Context, calls []llm.ToolCall) bool {
+	parallel, wait := t.startParallelExplores(ctx, calls)
+	defer wait()
 	for i, call := range calls {
 		h := hashArguments(call.Args)
 		if call.Name == t.lastName && h == t.lastHash {
@@ -536,7 +579,12 @@ func (t *turn) runCalls(ctx context.Context, calls []llm.ToolCall) bool {
 			return false
 		}
 
-		out := t.execute(ctx, call)
+		var out outcome
+		if ch, ok := parallel[i]; ok {
+			out = <-ch
+		} else {
+			out = t.execute(ctx, call)
+		}
 
 		if ctx.Err() != nil {
 			content := out.content()

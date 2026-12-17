@@ -120,6 +120,16 @@ type FileConfig struct {
 	// "cached_input": 0.0036, "output": 0.87}}. {} marks a model free.
 	Prices   map[string]llm.Price `json:"prices,omitempty"`
 	Personas map[string]string    `json:"personas,omitempty"`
+	// RateLimits caps requests per minute for each API key of a provider,
+	// e.g. {"nim": 40}. aig then waits for a free slot instead of running
+	// into 429s; clients sharing a key share its budget. Hosted NIM
+	// defaults to 40; 0 turns the limit off.
+	RateLimits map[string]int `json:"rate_limits,omitempty"`
+	// Subagent configures the model client subagents (explore) use, so they
+	// can run on their own API key, provider or model and leave the main
+	// key's rate limit to the main agent. Omitted = same client as the
+	// session. See SubagentConfig.
+	Subagent *SubagentConfig `json:"subagent,omitempty"`
 	// Remote configures remote control (/remote): the relay started with
 	// `aig relay` on an always-on machine of the tailnet.
 	Remote *RemoteConfig `json:"remote,omitempty"`
@@ -495,10 +505,7 @@ func endpointFrom(provider ProviderName, fc *FileConfig) (Endpoint, error) {
 		envName = "DEEPSEEK_API_KEY"
 	case ProviderNIM:
 		envName = "NVIDIA_API_KEY"
-		ep.BaseURL = os.Getenv("NIM_BASE_URL")
-		if ep.BaseURL == "" {
-			ep.BaseURL = fc.NIMBaseURL
-		}
+		ep.BaseURL, _ = nimBaseURL(fc)
 		// A self-hosted NIM usually needs no key.
 		if ep.APIKey == "" && ep.BaseURL != "" {
 			return ep, nil
