@@ -65,7 +65,11 @@ func (m Model) describeTool(call llm.ToolCall) (icon, desc string) {
 		if p == "" {
 			p = "."
 		}
-		return "📂", "list " + m.displayPath(p)
+		d := "list " + m.displayPath(p)
+		if n := num("depth"); n > 1 {
+			d += fmt.Sprintf(" (depth %d)", n)
+		}
+		return "📂", d
 	case name == "search_regex":
 		d := fmt.Sprintf("search %q%s", str("pattern"), in(str("dir")))
 		if g := str("file_glob"); g != "" {
@@ -75,8 +79,29 @@ func (m Model) describeTool(call llm.ToolCall) (icon, desc string) {
 			d += " [" + mode + "]"
 		}
 		return "🔍", d
+	case name == "git":
+		d := "git " + str("action")
+		if r := str("ref"); r != "" {
+			d += " " + r
+		}
+		if p := str("path"); p != "" {
+			d += " " + m.displayPath(p)
+		}
+		return "🌿", d
 	case name == "find_symbol":
 		return "🔎", "find symbol " + str("name") + in(str("dir"))
+	case name == "job":
+		action := str("action")
+		if action == "" {
+			action = "output"
+		}
+		if action == "list" {
+			return "⏳", "list background jobs"
+		}
+		if action == "stop" {
+			return "⏳", "stop " + str("id")
+		}
+		return "⏳", "output of " + str("id")
 	case name == "todo_write":
 		if sum := agent.TodoSummary(call.Args); sum != "" {
 			return "📝", "todo " + sum

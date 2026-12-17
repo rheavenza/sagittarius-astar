@@ -54,7 +54,6 @@ var helpEntries = []helpEntry{
 	{"Model", "/provider [name]", "List or switch providers (keeps history)"},
 	{"Model", "/persona [name]", "List or switch the system prompt persona"},
 	{"Project", "/summarize [go|stop|show]", "Cached project summary (preview cost, run, cancel, view)"},
-	{"Project", "/map [dir]", "Add the workspace tree to the context"},
 	{"Display", "/theme dark|light|auto", "Color theme"},
 	{"Display", "/mouse select|scroll", "Native text selection, or wheel scrolling"},
 }

@@ -101,6 +101,7 @@ type Agent struct {
 	summaryRoot    string // repo root whose /summarize index project_overview reads
 	budget         budget
 	outputs        outputStore
+	jobs           jobTable
 	checkpoints    Checkpointer
 	allowedTools   map[string]bool // tools the user chose to always allow (ApprovalRequest.Allowable)
 
@@ -289,7 +290,7 @@ func (a *Agent) PlanMode() bool { return a.planMode.Load() }
 // It is not part of the system prompt, so toggling plan mode doesn't change
 // the prompt prefix and providers' prompt caches stay valid.
 const planDirective = `# Plan mode (active)
-The user enabled plan mode. Investigate as needed with read-only tools (read_file, find_files, search_regex, repo_map, explore, list_directory, map_workspace, web_search, web_fetch), but do NOT modify files, run commands, or call MCP tools — those calls are blocked.
+The user enabled plan mode. Investigate as needed with read-only tools (read_file, find_files, search_regex, find_symbol, repo_map, explore, list_directory, git, web_search, web_fetch), but do NOT modify files, run commands, or call MCP tools — those calls are blocked.
 Then reply with a concise, numbered implementation plan:
 1. the files you will change and what changes in each,
 2. how you will verify the result (build, tests, manual checks),
@@ -465,6 +466,9 @@ func (t *turn) stream(ctx context.Context) (text, reasoning string, calls []llm.
 		}
 		if !t.a.outputs.empty() {
 			defs = append(defs, readOutputDefinition())
+		}
+		if len(t.a.jobs.list()) > 0 {
+			defs = append(defs, jobDefinition())
 		}
 	}
 	outgoing := t.fitContext(ctx, defs)

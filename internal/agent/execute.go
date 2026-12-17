@@ -98,7 +98,7 @@ func (t *turn) execute(ctx context.Context, call llm.ToolCall) outcome {
 	}
 
 	if t.sub {
-		if risk != tools.RiskRead || call.Name == "explore" || call.Name == "todo_write" {
+		if risk != tools.RiskRead || call.Name == "explore" || call.Name == "todo_write" || call.Name == "job" {
 			return deniedOutcome("Explore subagents may only use local read-only tools.")
 		}
 		if need, reason := tools.NeedsApproval(call, a.workspaceRoot); need {
@@ -114,6 +114,9 @@ func (t *turn) execute(ctx context.Context, call llm.ToolCall) outcome {
 	case "todo_write":
 		t.emit(ToolStartEvent{Call: call, Auto: true})
 		return writeTodos(call)
+	case "job":
+		t.emit(ToolStartEvent{Call: call, Auto: true})
+		return t.a.runJobTool(call)
 	}
 
 	switch risk {
@@ -214,7 +217,14 @@ func (t *turn) runCommand(ctx context.Context, call llm.ToolCall, auto bool) out
 	}
 	command := original
 
+	background, _ := call.Args["background"].(bool)
+	if background && sandbox.UsesSudo(command) {
+		return outcome{err: fmt.Errorf("run_command: background commands can't use sudo; run it in the foreground")}
+	}
 	title := "run_command"
+	if background {
+		title = "run_command in the background"
+	}
 	if auto {
 		if bad, reason := tools.DangerousCommand(command); bad {
 			auto = false
@@ -235,6 +245,19 @@ func (t *turn) runCommand(ctx context.Context, call llm.ToolCall, auto bool) out
 		if c := strings.TrimSpace(rep.Command); c != "" {
 			command = c
 		}
+	}
+
+	if background {
+		if sandbox.UsesSudo(command) {
+			return outcome{err: fmt.Errorf("run_command: background commands can't use sudo")}
+		}
+		run := call
+		run.Args = make(map[string]any, len(call.Args))
+		for k, v := range call.Args {
+			run.Args[k] = v
+		}
+		run.Args["command"] = command
+		return t.startJob(run, command, auto)
 	}
 
 	password := ""

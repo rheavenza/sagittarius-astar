@@ -46,6 +46,7 @@ func KeySlots() []KeySlot {
 		{Name: "deepseek", Path: []string{"deepseek_api_key"}, Env: "DEEPSEEK_API_KEY"},
 		{Name: "nim", Path: []string{"nvidia_api_key"}, Env: "NVIDIA_API_KEY"},
 		{Name: "subagent", Path: []string{"subagent", "api_key"}, Env: SubagentKeyEnv},
+		{Name: "brave", Path: []string{"search", "brave_api_key"}, Env: "BRAVE_API_KEY"},
 	}
 }
 
@@ -86,6 +87,10 @@ func (s KeySlot) ConfigValue(fc *FileConfig) string {
 	case "subagent":
 		if fc.Subagent != nil {
 			return strings.TrimSpace(fc.Subagent.APIKey)
+		}
+	case "brave":
+		if fc.Search != nil {
+			return strings.TrimSpace(fc.Search.BraveAPIKey)
 		}
 	}
 	return ""

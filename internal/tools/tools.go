@@ -6,7 +6,6 @@ import (
 	"html"
 	"io"
 	"net/http"
-	"net/url"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -226,6 +225,10 @@ Prefer specific, targeted commands. Avoid commands that start interactive sessio
 						"type":        "integer",
 						"description": "Max seconds to wait (1-120, default 30)",
 					},
+					"background": map[string]any{
+						"type":        "boolean",
+						"description": "Start it in the background and return at once (dev servers, watchers, builds longer than 120 s). Returns a job id for the job tool. No sudo.",
+					},
 				},
 				"required": []string{"command"},
 			},
@@ -233,13 +236,17 @@ Prefer specific, targeted commands. Avoid commands that start interactive sessio
 		// ── list_directory ───────────────────────────────────────────────────
 		{
 			Name:        "list_directory",
-			Description: "List the files and directories within a given directory (non-recursive, like ls).",
+			Description: "List a directory. depth 1 (default): its entries with file sizes, like ls. depth 2-6: an indented tree of the files below it, respecting .gitignore, with deeper directories shown as \"name/ (N files)\". Use a tree to orient yourself in an unfamiliar project.",
 			Parameters: map[string]any{
 				"type": "object",
 				"properties": map[string]any{
 					"path": map[string]any{
 						"type":        "string",
 						"description": "The directory path to list (default: .)",
+					},
+					"depth": map[string]any{
+						"type":        "integer",
+						"description": "Levels to show (1-6, default 1)",
 					},
 				},
 			},
@@ -280,20 +287,6 @@ Prefer specific, targeted commands. Avoid commands that start interactive sessio
 					},
 				},
 				"required": []string{"pattern"},
-			},
-		},
-		// ── map_workspace ────────────────────────────────────────────────────
-		{
-			Name:        "map_workspace",
-			Description: "Returns a tree-like map of a workspace directory. Use this to orient yourself in an unfamiliar codebase.",
-			Parameters: map[string]any{
-				"type": "object",
-				"properties": map[string]any{
-					"dir": map[string]any{
-						"type":        "string",
-						"description": "The directory to map (default: .)",
-					},
-				},
 			},
 		},
 		// ── repo_map ─────────────────────────────────────────────────────────
@@ -342,6 +335,7 @@ Prefer specific, targeted commands. Avoid commands that start interactive sessio
 				"required": []string{"name"},
 			},
 		},
+		GitDefinition(),
 		// ── explore ──────────────────────────────────────────────────────────
 		{
 			Name: "explore",
@@ -534,6 +528,10 @@ func Execute(ctx context.Context, call llm.ToolCall) (result string, pw *Pending
 		if dir == "" {
 			dir = "."
 		}
+		if depth, _ := intArg(call.Args, "depth"); depth > 1 {
+			out, err := listTree(dir, min(depth, maxTreeDepth))
+			return out, nil, err
+		}
 		entries, err := os.ReadDir(dir)
 		if err != nil {
 			return "", nil, fmt.Errorf("list_directory: %w", err)
@@ -555,6 +553,11 @@ func Execute(ctx context.Context, call llm.ToolCall) (result string, pw *Pending
 			return "(empty directory)", nil, nil
 		}
 		return strings.Join(lines, "\n"), nil, nil
+
+	// ── git ──────────────────────────────────────────────────────────────────
+	case "git":
+		out, err := runGit(ctx, call)
+		return out, nil, err
 
 	// ── find_symbol ──────────────────────────────────────────────────────────
 	case "find_symbol":
@@ -598,17 +601,14 @@ func Execute(ctx context.Context, call llm.ToolCall) (result string, pw *Pending
 		}
 		return out, nil, nil
 
-	// ── map_workspace ────────────────────────────────────────────────────────
+	// ── map_workspace (removed; kept for calls in old sessions) ─────────────
 	case "map_workspace":
-		dir, ok := call.Args["dir"].(string)
-		if !ok || dir == "" {
+		dir, _ := call.Args["dir"].(string)
+		if dir == "" {
 			dir = "."
 		}
-		tree, err := workspace.MapDirectory(dir)
-		if err != nil {
-			return "", nil, err
-		}
-		return tree, nil, nil
+		out, err := listTree(dir, 4)
+		return out, nil, err
 
 	// ── explore ──────────────────────────────────────────────────────────────
 	case "explore":
@@ -625,69 +625,11 @@ func Execute(ctx context.Context, call llm.ToolCall) (result string, pw *Pending
 	// ── web_search ───────────────────────────────────────────────────────────
 	case "web_search":
 		query, ok := call.Args["query"].(string)
-		if !ok || query == "" {
+		if !ok || strings.TrimSpace(query) == "" {
 			return "", nil, fmt.Errorf("web_search: missing query parameter")
 		}
-
-		client := guardedClient(ctx, 10*time.Second)
-		req, err := http.NewRequestWithContext(ctx, "POST", "https://lite.duckduckgo.com/lite/",
-			strings.NewReader("q="+url.QueryEscape(query)))
-		if err != nil {
-			return "", nil, err
-		}
-		req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
-		req.Header.Set("User-Agent", "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36")
-		req.Header.Set("Accept-Language", "en-US,en;q=0.9")
-
-		resp, err := client.Do(req)
-		if err != nil {
-			return "", nil, err
-		}
-		defer resp.Body.Close()
-
-		body, err := io.ReadAll(io.LimitReader(resp.Body, maxHTTPBodyBytes))
-		if err != nil {
-			return "", nil, err
-		}
-		htmlBody := string(body)
-
-		titles := reDDGTitle.FindAllStringSubmatch(htmlBody, 8)
-		urls := reDDGURL.FindAllStringSubmatch(htmlBody, 8)
-		snippets := reDDGSnippet.FindAllStringSubmatch(htmlBody, 8)
-
-		if len(snippets) == 0 && len(titles) == 0 {
-			return "No results found for: " + query, nil, nil
-		}
-
-		stripTags := reTag
-		var results []string
-		n := len(snippets)
-		if len(titles) > n {
-			n = len(titles)
-		}
-		for i := 0; i < n && i < 6; i++ {
-			var sb strings.Builder
-			sb.WriteString(fmt.Sprintf("%d. ", i+1))
-
-			if i < len(titles) {
-				title := strings.TrimSpace(html.UnescapeString(stripTags.ReplaceAllString(titles[i][1], "")))
-				if title != "" {
-					sb.WriteString("**" + title + "**\n   ")
-				}
-			}
-			if i < len(snippets) {
-				snippet := strings.TrimSpace(html.UnescapeString(stripTags.ReplaceAllString(snippets[i][1], "")))
-				sb.WriteString(snippet)
-			}
-			if i < len(urls) {
-				u := strings.TrimSpace(urls[i][1])
-				if u != "" {
-					sb.WriteString("\n   " + u)
-				}
-			}
-			results = append(results, sb.String())
-		}
-		return strings.Join(results, "\n\n"), nil, nil
+		out, err := webSearch(ctx, strings.TrimSpace(query))
+		return out, nil, err
 
 	// ── web_fetch ────────────────────────────────────────────────────────────
 	case "web_fetch", "web_scrape":
@@ -914,6 +856,7 @@ var toolPathArgs = map[string][2]string{
 	"map_workspace":    {"dir", "."},
 	"repo_map":         {"dir", "."},
 	"find_symbol":      {"dir", "."},
+	"git":              {"dir", "."},
 	"project_overview": {"path", "."},
 }
 

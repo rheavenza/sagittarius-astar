@@ -38,10 +38,10 @@ The agent can autonomously invoke these tools:
   - `read_file` — Reads small files whole, a line range (`start_line`/`end_line`), one definition (`symbol`, e.g. `Agent.Run`) or a file's outline (`outline`). A large source file read without a range returns its outline; reads stop at 15 KB on a line boundary.
   - `write_file` — Overwrites or creates new files (prompts user with a unified diff preview).
   - `edit_file` — Surgery-grade text replacements using exact old/new snippets (verifies single-match uniqueness and displays a diff).
-  - `list_directory` — Lists entries with file-size information (similar to `ls`).
+  - `list_directory` — Lists entries with file sizes (like `ls`), or with `depth` 2-6 an indented, `.gitignore`-aware tree.
+  - `git` — Read-only git (status, diff, log, show, blame) without approval.
 - 🔍 **Search & Mapping**:
   - `search_regex` — Runs recursive regex matching across files (similar to `grep -rn`), grouped by file with totals, optional context lines, or just the matching files with counts (`output_mode: files`).
-  - `map_workspace` — Generates a tree layout of the workspace to help orient the agent.
 - 🌐 **Web Scraper & Search**:
   - `web_search` — DuckDuckGo query search returning titles, snippets, and source links.
   - `web_fetch` — Fetches raw HTML page text, preserves code blocks, strips noise (scripts, CSS, headers, footers), and formats content for documentation reference.
@@ -180,6 +180,10 @@ On startup aig builds a context block that is appended to the system prompt of e
 | `edit_file` | Exact replace, `replace_all`, tolerant of whitespace/indentation differences and copied line numbers |
 | `multi_edit` | Several edits to one file, applied atomically with one diff and one confirmation |
 | `repo_map` | Definitions and signatures (with line numbers), grouped by file and ranked by how often they're referenced, cut to a token budget. `dir`, `focus` (paths or symbol names to rank first), `max_tokens` |
+| `git` | Read-only `status`, `diff` (`staged`, `ref`, `stat`, `path`), `log`, `show`, `blame` (`start_line`/`end_line`). No approval; refs and paths can't be options; pagers, external diff drivers and fsmonitor are turned off |
+| `list_directory` | `depth` 1: entries with sizes. `depth` 2-6: a `.gitignore`-aware tree, deeper directories as `name/ (N files)` (replaces `map_workspace` and `/map`) |
+| `run_command` `background` | Starts a dev server, watcher or long build and returns a job id after 3 s (with early output). The `job` tool reads new output (`wait_seconds` to wait for exit), stops it, or lists jobs. Up to 8 jobs; no sudo; all are killed when aig exits |
+| `web_search` | Brave Search API when a key is set (`BRAVE_API_KEY`, `aig key set brave`, or `search.brave_api_key`), else a SearXNG instance (`search.searxng_url`, JSON format enabled), else DuckDuckGo. A failing API falls back to DuckDuckGo. `search.provider` forces one |
 | `find_symbol` | Where a function, method, type or variable is defined and every line that uses it, each tagged with its enclosing function (the callers). Go is matched on the syntax tree (no comments or strings); for `Type.Method` only selector uses count, and only in the defining package and files that import it. Python, JS/TS, Rust and shell by whole word. Not type-checked. `name`, `dir` |
 | `todo_write` | The model's todo list for a multi-step task (pending / in progress / done). It lives in the conversation and is copied into the summary when the history is compacted, so long tasks keep their plan |
 | `explore` | Hands a codebase question to a subagent that starts with a fresh context and has only local read-only tools. Only its answer comes back, so the raw tool output never enters the main context. Several explore calls in one response run in parallel (up to 3 at a time) |
@@ -389,7 +393,6 @@ From the phone you can send messages (queued while a turn runs) and `/new`, `/cl
 | `/persona` | List available personas configured |
 | `/persona <name>` | Switch the system prompt/persona on-the-fly (takes effect on next message) |
 | `/approve-tools on\|off` | Shortcut for `/mode auto` / `/mode ask` |
-| `/map [dir]` | Generates and injects a tree-like map of `[dir]` into the conversation history |
 | `/exit` | Exit the application |
 | `Ctrl+C` | Cancel a running command / token stream |
 | `Enter` | Send message |

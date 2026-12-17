@@ -34,7 +34,6 @@ import (
 	"github.com/clitorhea/sagittarius-astar.git/internal/sandbox"
 	"github.com/clitorhea/sagittarius-astar.git/internal/session"
 	"github.com/clitorhea/sagittarius-astar.git/internal/tools"
-	"github.com/clitorhea/sagittarius-astar.git/internal/workspace"
 )
 
 // state represents the TUI's current operational mode.
@@ -380,7 +379,6 @@ func (m Model) update(msg tea.Msg) (Model, tea.Cmd) {
 						"/help",
 						"/history",
 						"/load",
-						"/map",
 						"/mode",
 						"/model",
 						"/mouse",
@@ -592,27 +590,6 @@ func (m Model) update(msg tea.Msg) (Model, tea.Cmd) {
 							m.appendOutput(errorStyle.Render("✗ Failed to save: " + err.Error()))
 						} else {
 							m.appendOutput(lipgloss.NewStyle().Foreground(colorGreen).Render("Conversation renamed to: " + name))
-						}
-						m.refreshViewport()
-						break
-					}
-
-					// Workspace map
-					if strings.HasPrefix(input, "/map ") || input == "/map" {
-						dir := strings.TrimSpace(strings.TrimPrefix(input, "/map"))
-						if dir == "" {
-							dir = "."
-						}
-						tree, err := workspace.MapDirectory(dir)
-						if err != nil {
-							m.appendOutput(errorStyle.Render("✗ Failed to map directory: " + err.Error()))
-						} else {
-							m.history = append(m.history, llm.Message{
-								Role:    llm.RoleSystem,
-								Content: fmt.Sprintf("Workspace Map for '%s':\n```\n%s\n```", dir, tree),
-							})
-							m.saveSession()
-							m.appendOutput(lipgloss.NewStyle().Foreground(colorSubtext).Render(fmt.Sprintf("🧭 Mapped workspace %s", dir)))
 						}
 						m.refreshViewport()
 						break

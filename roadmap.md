@@ -178,7 +178,9 @@ Prerequisite for headless mode, subagents and proper tests.
   always-on tailnet machine; Tailscale/loopback only, token auth, QR pairing). Messages, approvals
   (incl. sudo), Stop and stdin from the phone; several sessions and machines per relay.
 - ⬜ Real isolation for commands (bubblewrap / Landlock / distrobox).
-- ⬜ Proper search API (SearXNG / Brave), HTML → markdown.
+- ✅ Search API: Brave (key slot `brave`) or SearXNG, DuckDuckGo fallback. ⬜ HTML → markdown for web_fetch.
+- ✅ `git` tool (read-only, no approval); `list_directory depth` replaces `map_workspace` and `/map`;
+  background commands (`run_command background`, `job` tool, killed at exit).
 - ✅ Parallel read-only tools: read calls of one batch that need no approval run concurrently
   (up to 8) when no write or command comes before them in the batch; results stay in order.
 - ✅ Context-lean reading: `read_file` `symbol` / `outline` (line ranges from repomap; Go exact,
