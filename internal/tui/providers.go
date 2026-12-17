@@ -29,7 +29,13 @@ func endpointFingerprint(provider, model string) string {
 	if err != nil {
 		return ""
 	}
-	return strings.Join([]string{provider, model, ep.BaseURL, ep.APIKey}, "|")
+	return providerFingerprint(config.NormalizeProvider(provider), model, ep)
+}
+
+// providerFingerprint is provider|model|baseURL|apiKey|rpm.
+func providerFingerprint(name config.ProviderName, model string, ep config.Endpoint) string {
+	rpm := config.RPMFor(config.LoadFileConfig(), name, ep.BaseURL)
+	return strings.Join([]string{string(name), model, ep.BaseURL, ep.APIKey, fmt.Sprint(rpm)}, "|")
 }
 
 // buildProvider constructs a client for provider/model using the current
@@ -40,11 +46,11 @@ func (m *Model) buildProvider(provider, model string) (llm.Provider, error) {
 	if err != nil {
 		return nil, err
 	}
-	p, err := llm.NewProvider(string(name), ep.APIKey, model, ep.BaseURL)
+	p, err := config.NewProvider(config.LoadFileConfig(), name, model, ep)
 	if err != nil {
 		return nil, err
 	}
-	m.providerFingerprint = strings.Join([]string{string(name), model, ep.BaseURL, ep.APIKey}, "|")
+	m.providerFingerprint = providerFingerprint(name, model, ep)
 	return p, nil
 }
 
@@ -59,7 +65,7 @@ func (m *Model) refreshSubagent(fc *config.FileConfig) {
 	case err != nil:
 		fp = "err|" + err.Error()
 	default:
-		fp = spec.Fingerprint()
+		fp = spec.Fingerprint(fc)
 	}
 	if fp == m.subagentFingerprint {
 		return
@@ -71,7 +77,7 @@ func (m *Model) refreshSubagent(fc *config.FileConfig) {
 	case err != nil:
 		m.agent.SetSubagentProvider(nil, spec.Label(), err)
 	default:
-		p, err := spec.Build()
+		p, err := spec.Build(fc)
 		if err != nil {
 			err = fmt.Errorf("subagent: %w", err)
 		}

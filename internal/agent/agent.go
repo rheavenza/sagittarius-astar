@@ -488,7 +488,7 @@ func (t *turn) stream(ctx context.Context) (text, reasoning string, calls []llm.
 		tokenCh := make(chan string, 64)
 		done := make(chan result, 1)
 		go func() {
-			c, r, e := t.provider.StreamChat(llm.WithUsage(ctx, &usage), outgoing, defs, tokenCh)
+			c, r, e := t.provider.StreamChat(llm.WithWaitNotice(llm.WithUsage(ctx, &usage), t.rateWaitNotice), outgoing, defs, tokenCh)
 			done <- result{c, r, e}
 		}()
 
@@ -543,6 +543,13 @@ func (t *turn) stream(ctx context.Context) (text, reasoning string, calls []llm.
 		reasoning = native.String() + split.Reasoning()
 	}
 	return split.Content(), reasoning, res.calls, nil
+}
+
+// rateWaitNotice tells the user a request is waiting for the key's
+// requests-per-minute budget (llm.RateLimited).
+func (t *turn) rateWaitNotice(d time.Duration, rpm int) {
+	t.emit(NoticeEvent{Level: NoticeInfo, Text: fmt.Sprintf(
+		"Rate limit (%d requests/min): waiting %s for a free slot…", rpm, d.Round(time.Second))})
 }
 
 // runCalls executes a batch of tool calls. It returns true when the turn is

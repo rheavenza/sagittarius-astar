@@ -235,7 +235,15 @@ Subagents (`explore`) use the session's client by default, so their requests cou
 
 - Every field is optional. `provider` defaults to the session's provider. `model` defaults to the session's model on the same provider, else that provider's default model. `api_key` defaults to the provider's usual key, and `AIG_SUBAGENT_API_KEY` overrides it. `base_url` (NIM only) points subagents at a self-hosted NIM.
 - Setting only `api_key` (or only `AIG_SUBAGENT_API_KEY`) keeps the session's provider and model and just moves subagent traffic to the second key.
+- `rpm` sets the subagent key's requests-per-minute limit, overriding `rate_limits` (below).
 - Changes are picked up at the next message. A broken block (unknown provider, missing key) shows a warning and subagents fall back to the session's client.
+
+### Rate limits
+aig keeps each API key under a requests-per-minute limit and waits for a free slot (with a "Rate limit … waiting" notice) instead of running into HTTP 429. Clients on the same key share its budget, so the main agent, subagents and `/summarize` never exceed it together.
+
+- Hosted NIM (build.nvidia.com) defaults to 40 per minute. Other providers and self-hosted NIM have no limit unless you set one.
+- Set limits per provider with `"rate_limits": {"nim": 40, "deepseek": 60}`; `0` turns a limit off.
+- A 429 that still happens (for example from another program using the same key) holds that key's requests until a slot frees up, then the request is retried.
 
 ### Per-directory prompt (`./aig.md`)
 If the working directory contains `aig.md`, aig asks once before using it as the system prompt, and remembers the approval (by content hash) in `~/.config/aig/trusted_prompts.json`. If the file changes, aig asks again.

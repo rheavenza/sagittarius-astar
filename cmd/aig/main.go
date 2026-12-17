@@ -338,7 +338,7 @@ func setup() (_ *runtime, err error) {
 	)
 
 	// ── Provider ──────────────────────────────────────────────────────────────
-	provider, err := llm.NewProvider(string(cfg.Provider), cfg.APIKey, cfg.Model, cfg.BaseURL)
+	provider, err := config.NewProvider(config.LoadFileConfig(), cfg.Provider, cfg.Model, config.Endpoint{APIKey: cfg.APIKey, BaseURL: cfg.BaseURL})
 	if err != nil {
 		logger.L.Error("provider init failed", "provider", cfg.Provider, "error", err)
 		return nil, fmt.Errorf("failed to initialize provider: %w", err)

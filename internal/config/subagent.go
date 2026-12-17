@@ -27,6 +27,9 @@ type SubagentConfig struct {
 	Model    string `json:"model,omitempty"`
 	APIKey   string `json:"api_key,omitempty"`
 	BaseURL  string `json:"base_url,omitempty"`
+	// RPM overrides rate_limits for the subagent client: requests per
+	// minute on its key, 0 = the provider's rate_limits value.
+	RPM int `json:"rpm,omitempty"`
 }
 
 // SubagentSpec is the resolved client configuration for subagents.
@@ -34,6 +37,8 @@ type SubagentSpec struct {
 	Provider ProviderName
 	Model    string
 	Endpoint
+	// RPM is the subagent.rpm override (0 = rate_limits).
+	RPM int
 	// OwnKey is true when the key came from subagent.api_key or
 	// $AIG_SUBAGENT_API_KEY rather than the provider's usual key.
 	OwnKey bool
@@ -42,15 +47,27 @@ type SubagentSpec struct {
 // Label is "provider:model", for notices and logs.
 func (s SubagentSpec) Label() string { return string(s.Provider) + ":" + s.Model }
 
-// Fingerprint identifies the exact client, so callers rebuild it only when
-// something changed.
-func (s SubagentSpec) Fingerprint() string {
-	return strings.Join([]string{string(s.Provider), s.Model, s.BaseURL, s.APIKey}, "|")
+// Fingerprint identifies the exact client (rate limit included), so
+// callers rebuild it only when something changed.
+func (s SubagentSpec) Fingerprint(fc *FileConfig) string {
+	return strings.Join([]string{string(s.Provider), s.Model, s.BaseURL, s.APIKey, fmt.Sprint(s.rpm(fc))}, "|")
 }
 
-// Build constructs the client.
-func (s SubagentSpec) Build() (llm.Provider, error) {
-	return llm.NewProvider(string(s.Provider), s.APIKey, s.Model, s.BaseURL)
+func (s SubagentSpec) rpm(fc *FileConfig) int {
+	if s.RPM > 0 {
+		return s.RPM
+	}
+	return RPMFor(fc, s.Provider, s.BaseURL)
+}
+
+// Build constructs the client, rate limited per fc's rate_limits (or the
+// subagent's own rpm).
+func (s SubagentSpec) Build(fc *FileConfig) (llm.Provider, error) {
+	p, err := llm.NewProvider(string(s.Provider), s.APIKey, s.Model, s.BaseURL)
+	if err != nil {
+		return nil, err
+	}
+	return llm.RateLimited(p, limiterFor(s.Provider, s.Endpoint, s.rpm(fc))), nil
 }
 
 // ResolveSubagent returns the client subagents should use, given the
@@ -74,6 +91,8 @@ func ResolveSubagent(fc *FileConfig, sessionProvider, sessionModel string) (spec
 	sc.Model = strings.TrimSpace(sc.Model)
 	sc.APIKey = strings.TrimSpace(sc.APIKey)
 	sc.BaseURL = strings.TrimSpace(sc.BaseURL)
+	rpm := sc.RPM
+	sc.RPM = 0 // rpm alone doesn't need a client of its own
 	if sc == (SubagentConfig{}) {
 		return SubagentSpec{}, false, nil
 	}
@@ -86,7 +105,7 @@ func ResolveSubagent(fc *FileConfig, sessionProvider, sessionModel string) (spec
 	if sc.Provider != "" {
 		prov = NormalizeProvider(sc.Provider)
 	}
-	spec = SubagentSpec{Provider: prov, Model: sc.Model}
+	spec = SubagentSpec{Provider: prov, Model: sc.Model, RPM: rpm}
 	if spec.Model == "" {
 		if prov == session && sessionModel != "" {
 			spec.Model = sessionModel
@@ -147,9 +166,9 @@ func SubagentClient(fc *FileConfig, sessionProvider, sessionModel string) (p llm
 	if err != nil {
 		return nil, spec.Label(), "err|" + err.Error(), err
 	}
-	p, err = spec.Build()
+	p, err = spec.Build(fc)
 	if err != nil {
 		return nil, spec.Label(), "err|" + err.Error(), fmt.Errorf("subagent: %w", err)
 	}
-	return p, spec.Label(), spec.Fingerprint(), nil
+	return p, spec.Label(), spec.Fingerprint(fc), nil
 }

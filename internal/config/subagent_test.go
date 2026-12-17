@@ -68,3 +68,40 @@ func TestResolveSubagent(t *testing.T) {
 		t.Fatalf("self-hosted: %+v ok=%v err=%v", spec, ok, err)
 	}
 }
+
+func TestRPMFor(t *testing.T) {
+	cases := []struct {
+		fc      *FileConfig
+		prov    ProviderName
+		baseURL string
+		want    int
+	}{
+		{nil, ProviderNIM, "", HostedNIMRPM},
+		{nil, ProviderNIM, "https://integrate.api.nvidia.com/v1", HostedNIMRPM},
+		{nil, ProviderNIM, "http://localhost:8000/v1", 0}, // self-hosted
+		{nil, ProviderGemini, "", 0},
+		{&FileConfig{RateLimits: map[string]int{"nvidia": 0}}, ProviderNIM, "", 0}, // off
+		{&FileConfig{RateLimits: map[string]int{"nim": 100}}, ProviderNIM, "", 100},
+		{&FileConfig{RateLimits: map[string]int{"deepseek": 30}}, ProviderDeepSeek, "", 30},
+	}
+	for i, c := range cases {
+		if got := RPMFor(c.fc, c.prov, c.baseURL); got != c.want {
+			t.Errorf("case %d: RPMFor = %d, want %d", i, got, c.want)
+		}
+	}
+}
+
+func TestSubagentRPMOverride(t *testing.T) {
+	isolateHome(t)
+	t.Setenv(SubagentKeyEnv, "")
+	t.Setenv("NIM_BASE_URL", "")
+	fc := &FileConfig{NvidiaAPIKey: "k", Subagent: &SubagentConfig{APIKey: "sub", RPM: 10}}
+	spec, ok, err := ResolveSubagent(fc, "nim", "m")
+	if !ok || err != nil || spec.rpm(fc) != 10 {
+		t.Fatalf("spec=%+v ok=%v err=%v", spec, ok, err)
+	}
+	// rpm alone doesn't create a separate client.
+	if _, ok, _ := ResolveSubagent(&FileConfig{Subagent: &SubagentConfig{RPM: 10}}, "nim", "m"); ok {
+		t.Fatal("rpm alone must not configure a subagent client")
+	}
+}

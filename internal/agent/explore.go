@@ -98,6 +98,9 @@ func (t *turn) explore(ctx context.Context, call llm.ToolCall) outcome {
 		switch e := ev.(type) {
 		case ToolStartEvent:
 			t.emit(NoticeEvent{Level: NoticeInfo, Text: "  ↳ explore: " + describeCall(e.Call)})
+		case NoticeEvent: // rate-limit waits, retries
+			e.Text = "  ↳ explore: " + e.Text
+			t.emit(e)
 		case ApprovalEvent:
 			e.Req.Deny() // unreachable: sub turns never ask (see turn.ask)
 		}
