@@ -35,12 +35,12 @@
 ### Integrated Agent Tools
 The agent can autonomously invoke these tools:
 - 📂 **File Utilities**:
-  - `read_file` — Reads entire files or targeted line-ranges (`start_line`/`end_line`) with a 50KB safety cap.
+  - `read_file` — Reads small files whole, a line range (`start_line`/`end_line`), one definition (`symbol`, e.g. `Agent.Run`) or a file's outline (`outline`). A large source file read without a range returns its outline; reads stop at 15 KB on a line boundary.
   - `write_file` — Overwrites or creates new files (prompts user with a unified diff preview).
   - `edit_file` — Surgery-grade text replacements using exact old/new snippets (verifies single-match uniqueness and displays a diff).
   - `list_directory` — Lists entries with file-size information (similar to `ls`).
 - 🔍 **Search & Mapping**:
-  - `search_regex` — Runs recursive regex matching across files (similar to `grep -rn`) with path, line-number, and glob filtering.
+  - `search_regex` — Runs recursive regex matching across files (similar to `grep -rn`), grouped by file with totals, optional context lines, or just the matching files with counts (`output_mode: files`).
   - `map_workspace` — Generates a tree layout of the workspace to help orient the agent.
 - 🌐 **Web Scraper & Search**:
   - `web_search` — DuckDuckGo query search returning titles, snippets, and source links.
@@ -174,9 +174,9 @@ On startup aig builds a context block that is appended to the system prompt of e
 ### Coding tools
 | Tool | What it does |
 |---|---|
-| `read_file` | Line-numbered output (`N<TAB>line`), line ranges, cut off at 50 KB on a line boundary |
+| `read_file` | Line-numbered output (`N<TAB>line`), line ranges, `symbol` (one function/type/method with its doc comment: Go via go/parser, Python/JS/TS/Rust/shell by patterns), `outline`; a large source file without a range returns its outline; cut off at 15 KB on a line boundary |
 | `find_files` | Glob search (`*.go`, `internal/**/*_test.go`, `*.{ts,tsx}`), `.gitignore`-aware |
-| `search_regex` | ripgrep when installed, Go fallback; `.gitignore`-aware, skips binaries and dependency/build dirs (`node_modules`, `vendor`, `target`, …), `case_insensitive` |
+| `search_regex` | ripgrep when installed, Go fallback; `.gitignore`-aware, skips binaries and dependency/build dirs (`node_modules`, `vendor`, `target`, …), `case_insensitive`; results grouped by file (50 lines, 8 per file, with totals), `context` (0-5 lines), `output_mode: files` (matching files with counts) |
 | `edit_file` | Exact replace, `replace_all`, tolerant of whitespace/indentation differences and copied line numbers |
 | `multi_edit` | Several edits to one file, applied atomically with one diff and one confirmation |
 | `repo_map` | Definitions and signatures (with line numbers), grouped by file and ranked by how often they're referenced, cut to a token budget. `dir`, `focus` (paths or symbol names to rank first), `max_tokens` |

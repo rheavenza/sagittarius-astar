@@ -75,8 +75,10 @@ func Definitions() []llm.Tool {
 	return []llm.Tool{
 		// ── read_file ────────────────────────────────────────────────────────
 		{
-			Name:        "read_file",
-			Description: "Read a text file. Each output line is prefixed with its line number and a TAB (\"    42\\tcode\"); these prefixes are NOT part of the file — never include them in edit_file old_content. Large files are cut off; use start_line/end_line to read a specific range.",
+			Name: "read_file",
+			Description: "Read a text file. Each output line is prefixed with its line number and a TAB (\"    42\\tcode\"); these prefixes are NOT part of the file — never include them in edit_file old_content. " +
+				"Read only what you need: symbol reads one definition (\"runCalls\", \"Agent.runCalls\", \"Box.get\"), outline lists a file's definitions with line ranges, start_line/end_line read a range. " +
+				"Without a range or symbol, a large source file (Go, Python, JS/TS, Rust, shell) returns its outline instead of its text; other large files are cut off with a note saying where to continue.",
 			Parameters: map[string]any{
 				"type": "object",
 				"properties": map[string]any{
@@ -91,6 +93,14 @@ func Definitions() []llm.Tool {
 					"end_line": map[string]any{
 						"type":        "integer",
 						"description": "Last line to read, 1-indexed inclusive. Omit or set to 0 to read to end of file.",
+					},
+					"symbol": map[string]any{
+						"type":        "string",
+						"description": "Read just this definition (function, method, type, class), with its doc comment: \"Name\" or \"Type.Method\". Go, Python, JS/TS, Rust and shell.",
+					},
+					"outline": map[string]any{
+						"type":        "boolean",
+						"description": "Return the file's definitions with their line ranges instead of its text.",
 					},
 				},
 				"required": []string{"path"},
@@ -236,8 +246,10 @@ Prefer specific, targeted commands. Avoid commands that start interactive sessio
 		},
 		// ── search_regex ─────────────────────────────────────────────────────
 		{
-			Name:        "search_regex",
-			Description: "Search file contents for a regular expression (like grep -rn), respecting .gitignore and skipping binary files. Returns path:line: text for up to 50 matches.",
+			Name: "search_regex",
+			Description: "Search file contents for a regular expression (like grep -rn), respecting .gitignore and skipping binary files. " +
+				"Results are grouped by file: up to 50 matching lines, at most 8 per file, with the total count. " +
+				"Use output_mode \"files\" to see only which files match (with counts), and context for a few lines around each match instead of reading the file.",
 			Parameters: map[string]any{
 				"type": "object",
 				"properties": map[string]any{
@@ -256,6 +268,15 @@ Prefer specific, targeted commands. Avoid commands that start interactive sessio
 					"case_insensitive": map[string]any{
 						"type":        "boolean",
 						"description": "Match case-insensitively",
+					},
+					"output_mode": map[string]any{
+						"type":        "string",
+						"enum":        []string{"content", "files"},
+						"description": "content (default): matching lines grouped by file. files: matching files with match counts.",
+					},
+					"context": map[string]any{
+						"type":        "integer",
+						"description": "Lines of context before and after each match (0-5, default 0).",
 					},
 				},
 				"required": []string{"pattern"},
@@ -381,8 +402,23 @@ func Execute(ctx context.Context, call llm.ToolCall) (result string, pw *Pending
 		if looksBinary(data) {
 			return fmt.Sprintf("%s appears to be a binary file (%d bytes); not shown.", path, len(data)), nil, nil
 		}
-		startLine, _ := intArg(call.Args, "start_line")
-		endLine, _ := intArg(call.Args, "end_line")
+		startLine, hasStart := intArg(call.Args, "start_line")
+		endLine, hasEnd := intArg(call.Args, "end_line")
+		if sym, _ := call.Args["symbol"].(string); strings.TrimSpace(sym) != "" {
+			out, err := readSymbol(path, data, sym)
+			return out, nil, err
+		}
+		if outline, _ := call.Args["outline"].(bool); outline {
+			out, err := readOutline(path, data, "")
+			return out, nil, err
+		}
+		if !hasStart && !hasEnd && len(data) > autoOutlineBytes {
+			note := fmt.Sprintf("(%s is large: %d lines, %d KB. Its outline is shown instead of its text: read a definition with symbol, or a range with start_line/end_line.)",
+				path, lineCount(string(data)), len(data)/1024)
+			if out, err := readOutline(path, data, note); err == nil {
+				return out, nil, nil
+			}
+		}
 		return numberedLines(path, string(data), startLine, endLine), nil, nil
 
 	// ── write_file ───────────────────────────────────────────────────────────
@@ -512,7 +548,9 @@ func Execute(ctx context.Context, call llm.ToolCall) (result string, pw *Pending
 		fileGlob, _ := call.Args["file_glob"].(string)
 
 		caseInsensitive, _ := call.Args["case_insensitive"].(bool)
-		out, err := searchFiles(ctx, pattern, dir, fileGlob, caseInsensitive)
+		mode, _ := call.Args["output_mode"].(string)
+		contextLines, _ := intArg(call.Args, "context")
+		out, err := searchFiles(ctx, pattern, dir, searchOpts{fileGlob: fileGlob, caseInsensitive: caseInsensitive, mode: mode, context: contextLines})
 		if err != nil {
 			return "", nil, err
 		}
@@ -754,8 +792,15 @@ var (
 	}()
 )
 
-// maxReadBytes caps how much of a file read_file returns at once.
-const maxReadBytes = 50 * 1024
+// maxReadBytes caps how much of a file read_file returns at once. It stays
+// under the agent's large-output threshold (16 KB), so a long read ends on
+// a line boundary with a "continue with start_line" note instead of being
+// cut to its head and tail.
+const maxReadBytes = 15 * 1024
+
+// autoOutlineBytes: read_file without a range on a larger source file
+// returns the file's outline instead of its text.
+const autoOutlineBytes = 16 * 1024
 
 // numberedLines renders lines [start, end] (1-indexed, inclusive; 0 = open
 // ended) of content with "%6d\t" line-number prefixes, stopping at

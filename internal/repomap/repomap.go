@@ -41,6 +41,12 @@ type Symbol struct {
 	Sig      string // one-line signature
 	Line     int
 	Exported bool
+	// Start and End are the definition's full line range: Start includes
+	// its doc comment and decorators, End is its last line (closing brace,
+	// last line of an indented body). Zero when unknown.
+	Start, End int
+	// Recv is a Go method's receiver type name ("Agent" for (a *Agent)).
+	Recv string
 }
 
 // File is one parsed source file.
