@@ -123,3 +123,22 @@ func TestSearchRegexGoFallback(t *testing.T) {
 		t.Fatalf("fallback:\n%s", out)
 	}
 }
+
+func TestFindSymbolTool(t *testing.T) {
+	root := writeTree(t, map[string]string{
+		"a.go": "package a\n\n// Do does.\nfunc Do() {}\n\nfunc caller() {\n\tDo()\n}\n",
+	})
+	out, _, err := Execute(context.Background(), llm.ToolCall{Name: "find_symbol", Args: map[string]any{"name": "Do", "dir": root}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{`Definitions of "Do" (1):`, "a.go:3-4  func Do()", "References: 1 lines in 1 files", "     7  [in caller] Do()"} {
+		if !strings.Contains(out, want) {
+			t.Fatalf("missing %q:\n%s", want, out)
+		}
+	}
+	out, _, _ = Execute(context.Background(), llm.ToolCall{Name: "find_symbol", Args: map[string]any{"name": "Nope", "dir": root}})
+	if !strings.HasPrefix(out, `No definition of or reference to "Nope"`) {
+		t.Fatalf("not found: %s", out)
+	}
+}

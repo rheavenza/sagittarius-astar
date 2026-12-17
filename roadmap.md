@@ -185,8 +185,11 @@ Prerequisite for headless mode, subagents and proper tests.
   others by patterns), large source files return their outline, reads capped at 15 KB so they end
   with a "continue" note; `search_regex` grouped by file with totals, `context`, `output_mode: files`;
   coder and explore prompts teach search → outline/symbol → range and batching.
-- ⬜ Next for context: supersede stale reads and mask old tool output (batched, cache-friendly);
-  definitions/references tool; small repo map in the system prompt; todo tool.
+- ✅ Pruning at 50% of the window before compaction: superseded reads (re-read or edited later)
+  and large outputs older than two user turns are shortened in one batch down to 30%.
+- ✅ `find_symbol`: definitions and references with the enclosing function (Go AST, filtered to the
+  defining package and its importers; other languages by whole word).
+- ✅ `todo_write`: the model's task list, kept through compaction in the summary message.
 - ✅ API keys in the OS keychain: `aig key set|list|delete|migrate` (Windows Credential Manager,
   macOS Keychain, Secret Service / KWallet / libsecret via go-keyring). config.json holds
   `"keyring:<name>"` references; env vars still override; plain-text keys keep working;

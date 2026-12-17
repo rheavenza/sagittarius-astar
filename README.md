@@ -180,6 +180,8 @@ On startup aig builds a context block that is appended to the system prompt of e
 | `edit_file` | Exact replace, `replace_all`, tolerant of whitespace/indentation differences and copied line numbers |
 | `multi_edit` | Several edits to one file, applied atomically with one diff and one confirmation |
 | `repo_map` | Definitions and signatures (with line numbers), grouped by file and ranked by how often they're referenced, cut to a token budget. `dir`, `focus` (paths or symbol names to rank first), `max_tokens` |
+| `find_symbol` | Where a function, method, type or variable is defined and every line that uses it, each tagged with its enclosing function (the callers). Go is matched on the syntax tree (no comments or strings); for `Type.Method` only selector uses count, and only in the defining package and files that import it. Python, JS/TS, Rust and shell by whole word. Not type-checked. `name`, `dir` |
+| `todo_write` | The model's todo list for a multi-step task (pending / in progress / done). It lives in the conversation and is copied into the summary when the history is compacted, so long tasks keep their plan |
 | `explore` | Hands a codebase question to a subagent that starts with a fresh context and has only local read-only tools. Only its answer comes back, so the raw tool output never enters the main context. Several explore calls in one response run in parallel (up to 3 at a time) |
 | `project_overview` | Reads the `/summarize` index: the project overview and folder list, one folder, or one file. Files that changed since are flagged. Offered once an index exists |
 | `run_checks` | Runs the project checks from `.aig/config.json` (only offered when some are configured) |
@@ -200,6 +202,7 @@ After each confirmed write aig runs a quick check and returns the result to the 
   }
   ```
   `{}` marks a model free. Optional `long_above`, `long_input`, `long_cached_input` and `long_output` set a separate price for prompts longer than `long_above` tokens.
+- **Pruning:** at about 50% of the window, aig first shortens old tool output, with no extra request: an earlier `read_file` of a file that was read again with the same arguments or edited later becomes a one-line note, and large outputs from before the last two user turns are cut to a short preview (explore answers and todo lists are kept). It runs in one batch, down to about 30%, so the rewritten history stays cacheable for many requests. A ✂ notice shows the before/after size.
 - **Automatic compaction:** at about 80% of the window, aig summarizes the older turns with the current model and keeps the recent ones word for word. A 📦 notice shows the before/after size.
   - If a single long turn fills the context, its older large tool outputs are shortened instead.
   - `/compact` does it on demand.

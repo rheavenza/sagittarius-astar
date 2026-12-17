@@ -17,6 +17,7 @@ var parallelReads = map[string]bool{
 	"find_files":       true,
 	"map_workspace":    true,
 	"repo_map":         true,
+	"find_symbol":      true,
 	"project_overview": true,
 	"read_output":      true,
 }
