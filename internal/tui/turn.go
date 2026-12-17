@@ -373,6 +373,9 @@ func (m Model) toolStartLine(ev agent.ToolStartEvent) string {
 	switch {
 	case ev.Call.Name == "run_command":
 		prefix := "⚡ run_command"
+		if b, _ := ev.Call.Args["background"].(bool); b {
+			prefix += " (background)"
+		}
 		if ev.Auto {
 			prefix += " (auto)"
 		}
@@ -406,7 +409,7 @@ func (m *Model) renderToolResult(ev agent.ToolResultEvent) {
 		if !quietResult(name) {
 			m.appendOutput(lipgloss.NewStyle().Foreground(colorGreen).Render(fmt.Sprintf("✓ Tool %s done", name)))
 		}
-		if name == "run_command" || name == "run_checks" || name == "explore" {
+		if name == "run_command" || name == "run_checks" || name == "explore" || name == "job" {
 			m.appendOutput(m.outputBlock(execResultStyle, name, ev.Result))
 		}
 		m.renderPostEditCheck(ev.Result)

@@ -21,6 +21,7 @@ import (
 	"github.com/clitorhea/sagittarius-astar.git/internal/llm"
 	"github.com/clitorhea/sagittarius-astar.git/internal/logger"
 	"github.com/clitorhea/sagittarius-astar.git/internal/mention"
+	"github.com/clitorhea/sagittarius-astar.git/internal/sandbox"
 	"github.com/clitorhea/sagittarius-astar.git/internal/session"
 	"github.com/clitorhea/sagittarius-astar.git/internal/tools"
 )
@@ -65,6 +66,7 @@ type headlessResult struct {
 }
 
 func runHeadless(_ *cobra.Command, args []string) error {
+	defer sandbox.StopAllJobs() // background jobs end with aig
 	format := flagOutputFormat
 	if format != "text" && format != "json" && format != "stream-json" {
 		return fmt.Errorf("unknown --output-format %q (text | json | stream-json)", format)

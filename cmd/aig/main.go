@@ -37,6 +37,7 @@ import (
 	"github.com/clitorhea/sagittarius-astar.git/internal/mcp"
 	"github.com/clitorhea/sagittarius-astar.git/internal/prompt"
 	"github.com/clitorhea/sagittarius-astar.git/internal/repomap"
+	"github.com/clitorhea/sagittarius-astar.git/internal/sandbox"
 	"github.com/clitorhea/sagittarius-astar.git/internal/session"
 	"github.com/clitorhea/sagittarius-astar.git/internal/summary"
 	"github.com/clitorhea/sagittarius-astar.git/internal/tools"
@@ -171,6 +172,7 @@ func init() {
 
 // runRoot starts the TUI, or runs one prompt headless with -p.
 func runRoot(cmd *cobra.Command, args []string) error {
+	defer sandbox.StopAllJobs() // background jobs end with aig
 	if flagListSessions {
 		return listSessions(cmd.OutOrStdout(), args)
 	}
@@ -398,6 +400,8 @@ func setup() (_ *runtime, err error) {
 	} else {
 		logger.L.Debug("MCP: no servers configured, skipping bootstrap")
 	}
+
+	configureWebSearch(fc)
 
 	// ── Agent ───────────────────────────────────────────────────────────────────────────────
 	cwd, _ := os.Getwd()
@@ -632,4 +636,22 @@ var stdinReader = bufio.NewReader(os.Stdin)
 // isTerminal reports whether f is a terminal (not /dev/null or a pipe).
 func isTerminal(f *os.File) bool {
 	return term.IsTerminal(f.Fd())
+}
+
+// configureWebSearch picks web_search's backend from config.json (search)
+// and the Brave key slot (BRAVE_API_KEY, keychain, or config).
+func configureWebSearch(fc *config.FileConfig) {
+	st := tools.SearchSettings{}
+	if fc.Search != nil {
+		st.Provider, st.SearXNGURL = fc.Search.Provider, fc.Search.SearXNGURL
+	}
+	if slot, ok := config.LookupKeySlot("brave"); ok {
+		r := config.ResolveKey(slot, fc)
+		if r.Err != nil {
+			logger.L.Warn("web search: brave key unavailable", "error", r.Err)
+		}
+		st.BraveKey = r.Value
+	}
+	tools.SetSearch(st)
+	logger.L.Info("web search backend", "backend", tools.SearchBackend())
 }

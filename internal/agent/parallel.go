@@ -18,6 +18,7 @@ var parallelReads = map[string]bool{
 	"map_workspace":    true,
 	"repo_map":         true,
 	"find_symbol":      true,
+	"git":              true,
 	"project_overview": true,
 	"read_output":      true,
 }

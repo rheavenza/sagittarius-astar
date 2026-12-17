@@ -1,24 +1,15 @@
 // Package workspace provides helpers for reasoning about the user's working
-// directory: tree mapping, ignored directories, and path containment checks.
+// directory: ignored directories, file listing and path containment checks.
 package workspace
 
 import (
-	"fmt"
-	"io/fs"
 	"os"
 	"path/filepath"
 	"sort"
 	"strings"
 )
 
-// Limits for MapDirectory so mapping a huge tree (e.g. ~) can't flood the
-// LLM context.
-const (
-	MaxMapEntries = 2000
-	MaxMapDepth   = 8
-)
-
-// ignoredDirs are skipped by tree mapping and recursive search.
+// ignoredDirs are skipped by file listing and recursive search.
 var ignoredDirs = map[string]bool{
 	".git":         true,
 	".hg":          true,
@@ -49,76 +40,6 @@ func IgnoredDirNames() []string {
 	}
 	sort.Strings(out)
 	return out
-}
-
-// MapDirectory returns a tree-like string representation of the given directory.
-// It skips common ignored directories, unreadable directories, and stops at
-// MaxMapDepth / MaxMapEntries.
-func MapDirectory(root string) (string, error) {
-	if info, err := os.Stat(root); err != nil {
-		return "", err
-	} else if !info.IsDir() {
-		return "", fmt.Errorf("map_workspace: %s is not a directory", root)
-	}
-
-	var builder strings.Builder
-	entries := 0
-	truncated := false
-
-	err := filepath.WalkDir(root, func(path string, d fs.DirEntry, err error) error {
-		if err != nil {
-			// Unreadable entry: note it and keep going instead of aborting.
-			if d != nil && d.IsDir() && path != root {
-				return filepath.SkipDir
-			}
-			if path == root {
-				return err
-			}
-			return nil
-		}
-
-		relPath, relErr := filepath.Rel(root, path)
-		if relErr != nil {
-			return nil
-		}
-		if relPath == "." {
-			builder.WriteString(fmt.Sprintf("%s/\n", filepath.Base(root)))
-			return nil
-		}
-
-		if d.IsDir() && IsIgnoredDir(d.Name()) {
-			return filepath.SkipDir
-		}
-
-		depth := strings.Count(relPath, string(os.PathSeparator))
-		if depth >= MaxMapDepth {
-			if d.IsDir() {
-				return filepath.SkipDir
-			}
-			return nil
-		}
-
-		if entries >= MaxMapEntries {
-			truncated = true
-			return filepath.SkipAll
-		}
-		entries++
-
-		name := d.Name()
-		if d.IsDir() {
-			name += "/"
-		}
-		builder.WriteString(strings.Repeat("  ", depth) + name + "\n")
-		return nil
-	})
-	if err != nil {
-		return "", err
-	}
-
-	if truncated {
-		builder.WriteString(fmt.Sprintf("... (truncated at %d entries — map a subdirectory for more detail)\n", MaxMapEntries))
-	}
-	return builder.String(), nil
 }
 
 // IsInside reports whether path (after resolving symlinks where possible)
