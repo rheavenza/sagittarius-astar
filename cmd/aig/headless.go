@@ -47,18 +47,21 @@ type usageTotals struct {
 
 // headlessResult is the json output, and the last stream-json event.
 type headlessResult struct {
-	Type       string      `json:"type,omitempty"`
-	Result     string      `json:"result"`
-	IsError    bool        `json:"is_error"`
-	Error      string      `json:"error,omitempty"`
-	SessionID  string      `json:"session_id"`
-	Provider   string      `json:"provider"`
-	Model      string      `json:"model"`
-	Usage      usageTotals `json:"usage"`
-	Requests   int         `json:"requests"`
-	ToolCalls  int         `json:"tool_calls"`
-	Denied     []string    `json:"denied,omitempty"`
-	DurationMS int64       `json:"duration_ms"`
+	Type      string      `json:"type,omitempty"`
+	Result    string      `json:"result"`
+	IsError   bool        `json:"is_error"`
+	Error     string      `json:"error,omitempty"`
+	SessionID string      `json:"session_id"`
+	Provider  string      `json:"provider"`
+	Model     string      `json:"model"`
+	Usage     usageTotals `json:"usage"`
+	// CostUSD is the run's cost at list price (llm.PriceFor); absent when
+	// the model's price is unknown.
+	CostUSD    *float64 `json:"cost_usd,omitempty"`
+	Requests   int      `json:"requests"`
+	ToolCalls  int      `json:"tool_calls"`
+	Denied     []string `json:"denied,omitempty"`
+	DurationMS int64    `json:"duration_ms"`
 }
 
 func runHeadless(_ *cobra.Command, args []string) error {
@@ -130,6 +133,10 @@ func runHeadless(_ *cobra.Command, args []string) error {
 
 	out := newHeadlessOutput(format, flagQuiet)
 	res := headlessResult{SessionID: sess.ID, Provider: string(rt.cfg.Provider), Model: rt.cfg.Model}
+	price, priced := llm.PriceFor(rt.cfg.Model, rt.prices)
+	if priced {
+		res.CostUSD = new(float64)
+	}
 	out.event(map[string]any{
 		"type": "init", "session_id": sess.ID, "provider": res.Provider, "model": res.Model,
 		"permission_mode": permissionModeName(rt.agent),
@@ -172,8 +179,14 @@ func runHeadless(_ *cobra.Command, args []string) error {
 			res.Usage.OutputTokens += e.Usage.OutputTokens
 			res.Usage.CachedTokens += e.Usage.CachedTokens
 			res.Usage.Estimated = res.Usage.Estimated || !e.Reported
-			out.event(map[string]any{"type": "usage", "input_tokens": e.Usage.InputTokens, "output_tokens": e.Usage.OutputTokens,
-				"cached_tokens": e.Usage.CachedTokens, "reported": e.Reported, "context_window": e.Window})
+			ev := map[string]any{"type": "usage", "input_tokens": e.Usage.InputTokens, "output_tokens": e.Usage.OutputTokens,
+				"cached_tokens": e.Usage.CachedTokens, "reported": e.Reported, "context_window": e.Window}
+			if priced {
+				c := price.Cost(e.Usage)
+				*res.CostUSD += c
+				ev["cost_usd"] = c
+			}
+			out.event(ev)
 		case agent.DoneEvent:
 			runErr, aborted = e.Err, e.Aborted
 		}

@@ -77,7 +77,8 @@ func (m *Model) startTurn() tea.Cmd {
 		}
 	}
 
-	m.agent.SetContextWindow(llm.ContextWindow(m.activeModel, config.LoadFileConfig().ContextWindows))
+	fc := config.LoadFileConfig()
+	m.agent.SetContextWindow(llm.ContextWindow(m.activeModel, fc.ContextWindows))
 
 	ctx, cancel := context.WithCancel(context.Background())
 	m.cancelTurn = cancel
@@ -85,7 +86,7 @@ func (m *Model) startTurn() tea.Cmd {
 	m.turnID++
 	m.events = m.agent.Run(ctx, m.history)
 	m.stream = newStreamState()
-	m.stats.begin()
+	m.stats.begin(llm.PriceFor(m.activeModel, fc.Prices))
 	m.appState = stateStreaming
 	m.textarea.Placeholder = turnPlaceholder // the input stays usable (type-ahead)
 	m.textarea.Focus()

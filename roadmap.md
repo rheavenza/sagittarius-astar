@@ -166,7 +166,10 @@ Prerequisite for headless mode, subagents and proper tests.
 - ✅ Polish: help panel (`?`, filterable), markdown rendered while streaming, per-turn footer
   (time, tools, tokens; session totals), light theme (`/theme`, `"theme"`), `/mouse select|scroll`
   (native selection / working Quick Edit on Windows), classic-console tip.
-- ⬜ Cost meter (per-model prices), session search.
+- ✅ Cost meter: turn and session cost in the footer, `cost_usd` in headless json. Built-in
+  list prices for the default Gemini / DeepSeek models (`llm.PriceFor`), `"prices"` in config
+  overrides them; models without a known price show no cost.
+- ⬜ Session search.
 - ⬜ Real isolation for commands (bubblewrap / Landlock / distrobox).
 - ⬜ Proper search API (SearXNG / Brave), HTML → markdown, parallel read-only tools.
 - ⬜ API keys in KWallet / libsecret; per-folder command allowlists.

@@ -1,6 +1,8 @@
 package tui
 
 import (
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -70,6 +72,49 @@ func TestTurnFooter(t *testing.T) {
 	lines := strings.Split(strings.TrimRight(out, "\n"), "\n")
 	if last := lines[len(lines)-1]; !strings.HasPrefix(last, "─") || !strings.Contains(lines[len(lines)-2], "8k cached") {
 		t.Errorf("footer should sit just above the divider:\n%s", out)
+	}
+}
+
+func TestTurnFooterCost(t *testing.T) {
+	d := newDriver(t, &fakeProvider{replies: []scripted{{tokens: []string{"one"}}, {tokens: []string{"two"}}}})
+	cfg := filepath.Join(os.Getenv("HOME"), ".config", "aig", "config.json")
+	if err := os.MkdirAll(filepath.Dir(cfg), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	// $1 / M input, $0.10 / M cached, $10 / M output.
+	if err := os.WriteFile(cfg, []byte(`{"prices": {"test-model": {"input": 1, "cached_input": 0.1, "output": 10}}}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	usage := agent.UsageEvent{Usage: llm.Usage{InputTokens: 100_000, CachedTokens: 50_000, OutputTokens: 2_000}, Reported: true}
+	d.submit("first")
+	d.send(agentEventMsg{turnID: d.m.turnID, ev: usage})
+	d.runUntil("idle", idle)
+	// 50k * $1 + 50k * $0.1 + 2k * $10 = $0.075, plus the fake's small estimate.
+	if out := output(d.m); !strings.Contains(out, "/ 2k out · ~$0.07") {
+		t.Errorf("turn cost missing:\n%s", out)
+	}
+	d.submit("second")
+	d.send(agentEventMsg{turnID: d.m.turnID, ev: usage})
+	d.runUntil("idle", idle)
+	if out := output(d.m); !strings.Contains(out, "session ") || !strings.Contains(out, " · $0.15") {
+		t.Errorf("session cost missing:\n%s", out)
+	}
+}
+
+func TestFooterNoCostForUnpricedModel(t *testing.T) {
+	d := newDriver(t, &fakeProvider{replies: []scripted{{tokens: []string{"hi"}}}})
+	d.submit("go")
+	d.runUntil("idle", idle)
+	if out := output(d.m); strings.Contains(out, "$") {
+		t.Errorf("unpriced model should show no cost:\n%s", out)
+	}
+}
+
+func TestFmtCost(t *testing.T) {
+	for c, want := range map[float64]string{0: "$0", 0.00423: "$0.0042", 0.0125: "$0.013", 0.31: "$0.31", 12.4: "$12.40"} {
+		if got := fmtCost(c); got != want {
+			t.Errorf("fmtCost(%v) = %q, want %q", c, got, want)
+		}
 	}
 }
 

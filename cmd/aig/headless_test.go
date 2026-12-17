@@ -251,3 +251,29 @@ func TestHeadlessMentionAttachesFile(t *testing.T) {
 		t.Fatalf("missing mention not reported (even with -q): %q", r.stderr)
 	}
 }
+
+func TestHeadlessCost(t *testing.T) {
+	home, dir := t.TempDir(), t.TempDir()
+	run := func() map[string]any {
+		t.Helper()
+		r := runAig(t, &fakeModel{replies: []string{textReply("hi")}}, home, dir, "", "-p", "--output-format", "json", "hello")
+		if r.code != 0 {
+			t.Fatalf("exit %d, stderr: %s", r.code, r.stderr)
+		}
+		var res map[string]any
+		if err := json.Unmarshal([]byte(r.stdout), &res); err != nil {
+			t.Fatalf("bad json %q: %v", r.stdout, err)
+		}
+		return res
+	}
+	if res := run(); res["cost_usd"] != nil {
+		t.Fatalf("unpriced model reported a cost: %v", res["cost_usd"])
+	}
+	cfg := filepath.Join(home, ".config", "aig", "config.json")
+	os.MkdirAll(filepath.Dir(cfg), 0o755)
+	os.WriteFile(cfg, []byte(`{"prices": {"test-model": {"input": 1000, "output": 10000}}}`), 0o600)
+	// The fake reports 100 prompt + 7 completion tokens: $0.10 + $0.07.
+	if c, ok := run()["cost_usd"].(float64); !ok || c < 0.1699 || c > 0.1701 {
+		t.Fatalf("cost_usd = %v, want 0.17", c)
+	}
+}
