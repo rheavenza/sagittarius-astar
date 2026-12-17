@@ -441,30 +441,19 @@ func getKeys(m map[string]string) []string {
 	return keys
 }
 
-// GetAPIKey resolves the API key dynamically from environment or file config.
+// GetAPIKey resolves the API key dynamically from environment, config file
+// or keychain ("" when missing or unreadable).
 func GetAPIKey(provider ProviderName) string {
-	return apiKeyFrom(provider, LoadFileConfig())
+	return apiKeyFrom(provider, LoadFileConfig()).Value
 }
 
-func apiKeyFrom(provider ProviderName, fc *FileConfig) string {
-	switch provider {
-	case ProviderGemini:
-		if v := os.Getenv("GEMINI_API_KEY"); v != "" {
-			return v
-		}
-		return fc.GeminiAPIKey
-	case ProviderDeepSeek:
-		if v := os.Getenv("DEEPSEEK_API_KEY"); v != "" {
-			return v
-		}
-		return fc.DeepSeekAPIKey
-	case ProviderNIM:
-		if v := os.Getenv("NVIDIA_API_KEY"); v != "" {
-			return v
-		}
-		return fc.NvidiaAPIKey
+// apiKeyFrom resolves a provider's key: its environment variable, then
+// config.json (a plain key or a keyring: reference), then the keychain.
+func apiKeyFrom(provider ProviderName, fc *FileConfig) ResolvedKey {
+	if s, ok := slotForProvider(provider); ok {
+		return ResolveKey(s, fc)
 	}
-	return ""
+	return ResolvedKey{}
 }
 
 // Providers lists the supported providers in display order.
@@ -497,7 +486,8 @@ func ResolveEndpoint(provider ProviderName) (Endpoint, error) {
 
 func endpointFrom(provider ProviderName, fc *FileConfig) (Endpoint, error) {
 	var envName string
-	ep := Endpoint{APIKey: apiKeyFrom(provider, fc)}
+	key := apiKeyFrom(provider, fc)
+	ep := Endpoint{APIKey: key.Value}
 	switch provider {
 	case ProviderGemini:
 		envName = "GEMINI_API_KEY"
@@ -513,8 +503,11 @@ func endpointFrom(provider ProviderName, fc *FileConfig) (Endpoint, error) {
 	default:
 		return ep, fmt.Errorf("unknown provider: %q (valid: gemini, deepseek, nim)", provider)
 	}
+	if key.Err != nil {
+		return ep, fmt.Errorf("API key for %s: %w", provider, key.Err)
+	}
 	if ep.APIKey == "" {
-		return ep, fmt.Errorf("missing API key for %s. Either set environment variable %s or configure it in %s", provider, envName, Path())
+		return ep, fmt.Errorf("missing API key for %s. Run `aig key set %s` to keep it in the OS keychain, set environment variable %s, or configure it in %s", provider, provider, envName, Path())
 	}
 	return ep, nil
 }

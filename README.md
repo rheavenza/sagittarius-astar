@@ -83,7 +83,7 @@ nix build           # builds the aig package (update vendorHash first)
 `aig` resolves settings from the following sources, in order of priority:
 1. CLI Flags (`--provider`, `--model`, `--persona`, etc.)
 2. Environment variables (`GEMINI_API_KEY`, `DEEPSEEK_API_KEY`, `NVIDIA_API_KEY`, `NIM_BASE_URL`)
-3. JSON Configuration File (`~/.config/aig/config.json`)
+3. JSON Configuration File (`~/.config/aig/config.json`), whose API keys can live in the OS keychain (below)
 
 On first launch, `aig` generates a default `config.json` at:
 - **Linux/macOS:** `~/.config/aig/config.json`
@@ -114,6 +114,22 @@ On first launch, `aig` generates a default `config.json` at:
   }
 }
 ```
+
+### API keys in the OS keychain
+`aig key` keeps API keys in the operating system's secure store instead of plain text in `config.json`: Windows Credential Manager, the macOS Keychain, or the Secret Service on Linux (GNOME Keyring, KWallet 5.97+, KeePassXC). No admin rights are needed.
+
+```sh
+aig key set nim          # prompts for the key, input hidden (or pipe it: echo $KEY | aig key set nim)
+aig key set subagent     # the subagent block's own key
+aig key list             # where each key comes from; shows only the last 4 characters
+aig key migrate          # move every plain-text key in config.json into the keychain
+aig key delete deepseek
+```
+
+- `config.json` then holds only a reference: `"nvidia_api_key": "keyring:nim"`, `"subagent": {"api_key": "keyring:subagent"}`. Names are `gemini`, `deepseek`, `nim` (or `nvidia`) and `subagent`; any other name stores a key you reference yourself as `"keyring:<name>"`.
+- Order for each key: environment variable, then `config.json` (a reference or a plain-text key, which keeps working), then the keychain entry of that name when `config.json` leaves it empty.
+- On Windows the entries show in Credential Manager → Windows Credentials as `aig:<name>`.
+- When the keychain can't be reached (headless Linux without a Secret Service, a container), `aig key set` fails without touching `config.json`, and a `keyring:` reference fails with a message pointing at the environment variable. Plain-text keys and environment variables don't need the keychain. `AIG_NO_KEYRING=1` turns it off entirely.
 
 ### Model Context Protocol (MCP) Support
 `aig` acts as a dynamic MCP host. If the optional `mcp_servers` map is configured:
@@ -233,7 +249,7 @@ Subagents (`explore`) use the session's client by default, so their requests cou
 }
 ```
 
-- Every field is optional. `provider` defaults to the session's provider. `model` defaults to the session's model on the same provider, else that provider's default model. `api_key` defaults to the provider's usual key, and `AIG_SUBAGENT_API_KEY` overrides it. `base_url` (NIM only) points subagents at a self-hosted NIM.
+- Every field is optional. `provider` defaults to the session's provider. `model` defaults to the session's model on the same provider, else that provider's default model. `api_key` defaults to the provider's usual key, and `AIG_SUBAGENT_API_KEY` overrides it; `aig key set subagent` keeps it in the OS keychain instead. `base_url` (NIM only) points subagents at a self-hosted NIM.
 - Setting only `api_key` (or only `AIG_SUBAGENT_API_KEY`) keeps the session's provider and model and just moves subagent traffic to the second key.
 - `rpm` sets the subagent key's requests-per-minute limit, overriding `rate_limits` (below).
 - `/subagent` shows what subagents will use; their tokens and cost (at their own model's price) are included in the turn footer.

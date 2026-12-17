@@ -64,7 +64,7 @@ func (m *Model) subagentStatus() string {
 	case !ok:
 		main := config.NormalizeProvider(m.activeProvider)
 		ep, _ := config.ResolveEndpoint(main)
-		return fmt.Sprintf("Subagents share the main client (%s:%s, %s). Set \"subagent\": {\"api_key\": …} in %s, or %s, to give them their own key.",
+		return fmt.Sprintf("Subagents share the main client (%s:%s, %s). Run `aig key set subagent`, set \"subagent\": {\"api_key\": …} in %s, or set %s, to give them their own key.",
 			main, m.activeModel, rate(main, ep.BaseURL, 0), config.Path(), config.SubagentKeyEnv)
 	case err != nil:
 		return "Subagent config is broken, so subagents use the main client: " + err.Error()

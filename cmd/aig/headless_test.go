@@ -17,6 +17,8 @@ import (
 // The tests re-run the test binary as aig (AIG_TEST_MAIN=1), so flags,
 // stdin, stdout and exit codes behave exactly as in the real command.
 func TestMain(m *testing.M) {
+	// Never read or write the developer's real keychain.
+	os.Setenv("AIG_NO_KEYRING", "1")
 	if os.Getenv("AIG_TEST_MAIN") == "1" {
 		main()
 		os.Exit(0)

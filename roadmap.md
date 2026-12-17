@@ -179,4 +179,8 @@ Prerequisite for headless mode, subagents and proper tests.
   (incl. sudo), Stop and stdin from the phone; several sessions and machines per relay.
 - ⬜ Real isolation for commands (bubblewrap / Landlock / distrobox).
 - ⬜ Proper search API (SearXNG / Brave), HTML → markdown, parallel read-only tools.
-- ⬜ API keys in KWallet / libsecret; per-folder command allowlists.
+- ✅ API keys in the OS keychain: `aig key set|list|delete|migrate` (Windows Credential Manager,
+  macOS Keychain, Secret Service / KWallet / libsecret via go-keyring). config.json holds
+  `"keyring:<name>"` references; env vars still override; plain-text keys keep working;
+  unreachable keychain falls back to env / config with a clear message (`AIG_NO_KEYRING=1`).
+- ⬜ Per-folder command allowlists.
