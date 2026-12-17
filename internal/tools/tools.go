@@ -321,6 +321,27 @@ Prefer specific, targeted commands. Avoid commands that start interactive sessio
 				},
 			},
 		},
+		// ── find_symbol ──────────────────────────────────────────────────────
+		{
+			Name: "find_symbol",
+			Description: "Find where a function, method, type or variable is defined and every line that references it, each with its enclosing function (so you see the callers). " +
+				"More precise than search_regex for code: Go is matched on the syntax tree (no comments or strings); Python, JS/TS, Rust and shell by whole word. Not type-checked: \"Type.Method\" finds that method's definition, but its references include same-named methods of other types. " +
+				"Use it before changing a function's behavior or signature.",
+			Parameters: map[string]any{
+				"type": "object",
+				"properties": map[string]any{
+					"name": map[string]any{
+						"type":        "string",
+						"description": "The symbol: \"Name\" or \"Type.Method\" / \"Class.method\".",
+					},
+					"dir": map[string]any{
+						"type":        "string",
+						"description": "Directory to search (default: .)",
+					},
+				},
+				"required": []string{"name"},
+			},
+		},
 		// ── explore ──────────────────────────────────────────────────────────
 		{
 			Name: "explore",
@@ -534,6 +555,11 @@ func Execute(ctx context.Context, call llm.ToolCall) (result string, pw *Pending
 			return "(empty directory)", nil, nil
 		}
 		return strings.Join(lines, "\n"), nil, nil
+
+	// ── find_symbol ──────────────────────────────────────────────────────────
+	case "find_symbol":
+		out, err := findSymbol(ctx, call)
+		return out, nil, err
 
 	// ── search_regex ─────────────────────────────────────────────────────────
 	case "search_regex":
@@ -887,6 +913,7 @@ var toolPathArgs = map[string][2]string{
 	"find_files":       {"dir", "."},
 	"map_workspace":    {"dir", "."},
 	"repo_map":         {"dir", "."},
+	"find_symbol":      {"dir", "."},
 	"project_overview": {"path", "."},
 }
 

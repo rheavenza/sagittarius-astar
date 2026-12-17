@@ -11,6 +11,7 @@ import (
 	"github.com/charmbracelet/lipgloss"
 	"github.com/charmbracelet/x/ansi"
 
+	"github.com/clitorhea/sagittarius-astar.git/internal/agent"
 	"github.com/clitorhea/sagittarius-astar.git/internal/llm"
 	"github.com/clitorhea/sagittarius-astar.git/internal/tools"
 )
@@ -74,6 +75,13 @@ func (m Model) describeTool(call llm.ToolCall) (icon, desc string) {
 			d += " [" + mode + "]"
 		}
 		return "🔍", d
+	case name == "find_symbol":
+		return "🔎", "find symbol " + str("name") + in(str("dir"))
+	case name == "todo_write":
+		if sum := agent.TodoSummary(call.Args); sum != "" {
+			return "📝", "todo " + sum
+		}
+		return "📝", "todo list"
 	case name == "find_files":
 		return "🔍", "find " + str("pattern") + in(str("dir"))
 	case name == "repo_map":

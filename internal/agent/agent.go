@@ -454,6 +454,7 @@ func (t *turn) stream(ctx context.Context) (text, reasoning string, calls []llm.
 		defs = t.toolDefs
 	default:
 		defs = append(tools.Definitions(), t.a.indexDefs()...)
+		defs = append(defs, todoDefinition())
 		if len(t.a.projectChecks.Checks) > 0 {
 			defs = append(defs, tools.RunChecksDefinition(t.a.projectChecks))
 		}

@@ -46,38 +46,30 @@ func RenderOutline(syms []Symbol) string {
 // definition of Name inside the range of a class, impl or type named Outer.
 // An exact match wins; otherwise names are compared case-insensitively.
 func FindSymbol(syms []Symbol, query string) []Symbol {
-	query = strings.TrimSpace(query)
-	query = strings.TrimSuffix(query, "()")
-	outer, name := "", query
-	if i := strings.LastIndexAny(query, ".:"); i >= 0 {
-		outer, name = strings.Trim(query[:i], ".:"), query[i+1:]
-		if j := strings.LastIndexAny(outer, ".:"); j >= 0 {
-			outer = outer[j+1:] // pkg.Type.Method, a::b::C
-		}
-		outer = strings.TrimPrefix(outer, "*")
-		outer = strings.Trim(outer, "()")
-		outer = strings.TrimPrefix(outer, "*")
-	}
+	outer, name := splitQuery(query)
 	if name == "" {
 		return nil
 	}
-	match := func(eq func(a, b string) bool) []Symbol {
-		var out []Symbol
-		for i, s := range syms {
-			if !hasName(s, name, eq) {
-				continue
-			}
-			if outer != "" && !(eq(s.Recv, outer) || insideOf(syms, i, outer, eq)) {
-				continue
-			}
-			out = append(out, s)
+	if out := findSymbol(syms, outer, name, exactEq); len(out) > 0 {
+		return out
+	}
+	return findSymbol(syms, outer, name, strings.EqualFold)
+}
+
+// findSymbol returns the definitions of name (inside outer, if set) with
+// names compared by eq.
+func findSymbol(syms []Symbol, outer, name string, eq func(a, b string) bool) []Symbol {
+	var out []Symbol
+	for i, s := range syms {
+		if !hasName(s, name, eq) {
+			continue
 		}
-		return out
+		if outer != "" && !(eq(s.Recv, outer) || insideOf(syms, i, outer, eq)) {
+			continue
+		}
+		out = append(out, s)
 	}
-	if out := match(func(a, b string) bool { return a == b }); len(out) > 0 {
-		return out
-	}
-	return match(strings.EqualFold)
+	return out
 }
 
 func hasName(s Symbol, name string, eq func(a, b string) bool) bool {

@@ -139,6 +139,10 @@ func (t *turn) fitContext(ctx context.Context, defs []llm.Tool) []llm.Message {
 	window, factor := t.a.budget.get()
 	hard, compactLimit, keep := limits(window)
 	withCtx := WithContextBlock(t.history, t.contextBlock)
+	if est := t.estimate(withCtx, defs); est > int(float64(window)*pruneAt) {
+		t.prune(est, window, factor)
+		withCtx = WithContextBlock(t.history, t.contextBlock)
+	}
 
 	if est := t.estimate(withCtx, defs); est > compactLimit && !t.compactFailed {
 		before := est
@@ -256,8 +260,15 @@ func (a *Agent) compactHistory(ctx context.Context, provider llm.Provider, histo
 
 	out := make([]llm.Message, 0, head+2+len(history)-cut)
 	out = append(out, history[:head]...)
+	content := CompactedPrefix + "\nThe earlier part of this conversation was summarized to save context:\n\n" + summary
+	if i := strings.Index(content, strings.TrimSpace(todoMarker)); i >= 0 {
+		content = strings.TrimSpace(content[:i]) // the summarizer echoed an older list: ours follows
+	}
+	if todos := currentTodos(history[:cut]); todos != "" && !hasTodoCall(history[cut:]) {
+		content += todoMarker + todos
+	}
 	out = append(out,
-		llm.Message{Role: llm.RoleUser, Content: CompactedPrefix + "\nThe earlier part of this conversation was summarized to save context:\n\n" + summary},
+		llm.Message{Role: llm.RoleUser, Content: content},
 		llm.Message{Role: llm.RoleAssistant, Content: compactAck},
 	)
 	out = append(out, history[cut:]...)

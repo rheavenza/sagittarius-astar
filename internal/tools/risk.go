@@ -45,9 +45,11 @@ var nativeRisk = map[string]Risk{
 	"find_files":       RiskRead,
 	"map_workspace":    RiskRead,
 	"repo_map":         RiskRead,
+	"find_symbol":      RiskRead,
 	"project_overview": RiskRead,
 	"explore":          RiskRead, // a subagent limited to RiskRead tools
 	"read_output":      RiskRead, // run by the agent (its output store)
+	"todo_write":       RiskRead, // run by the agent (a list in the conversation)
 	"web_search":       RiskNetwork,
 	"web_fetch":        RiskNetwork,
 	"web_scrape":       RiskNetwork,

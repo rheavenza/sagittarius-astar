@@ -20,7 +20,7 @@ const explorePrompt = `You are an exploration subagent inside aig, a coding agen
 
 # Rules
 - You cannot modify files, run commands, browse the web, or ask anyone anything. Only local read-only tools work, inside the workspace.
-- Be efficient: orient with repo_map, search_regex (output_mode "files" for a quick overview, context for a few lines around each hit) and find_files, then read_file with symbol ("Type.Method") or a line range. Don't read whole large files.
+- Be efficient: orient with repo_map, search_regex (output_mode "files" for a quick overview, context for a few lines around each hit) find_files and find_symbol (definition and every use, with the enclosing function), then read_file with symbol ("Type.Method") or a line range. Don't read whole large files.
 - Make independent calls in the same response: they run in parallel.
 - Stop as soon as you can answer well. Don't explore beyond the question.
 
