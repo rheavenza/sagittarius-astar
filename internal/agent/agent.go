@@ -561,6 +561,8 @@ func (t *turn) rateWaitNotice(d time.Duration, rpm int) {
 func (t *turn) runCalls(ctx context.Context, calls []llm.ToolCall) bool {
 	parallel, wait := t.startParallelExplores(ctx, calls)
 	defer wait()
+	reads, waitReads := t.startParallelReads(ctx, calls)
+	defer waitReads()
 	for i, call := range calls {
 		h := hashArguments(call.Args)
 		if call.Name == t.lastName && h == t.lastHash {
@@ -581,6 +583,9 @@ func (t *turn) runCalls(ctx context.Context, calls []llm.ToolCall) bool {
 
 		var out outcome
 		if ch, ok := parallel[i]; ok {
+			out = <-ch
+		} else if ch, ok := reads[i]; ok {
+			t.emit(ToolStartEvent{Call: call, Auto: true})
 			out = <-ch
 		} else {
 			out = t.execute(ctx, call)

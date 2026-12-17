@@ -53,6 +53,11 @@ func (m Model) describeTool(call llm.ToolCall) (icon, desc string) {
 				p += fmt.Sprintf(":1-%d", e)
 			}
 		}
+		if sym := str("symbol"); sym != "" {
+			p += " › " + sym
+		} else if b, _ := call.Args["outline"].(bool); b {
+			p += " (outline)"
+		}
 		return "📖", "read " + p
 	case name == "list_directory":
 		p := str("path")
@@ -64,6 +69,9 @@ func (m Model) describeTool(call llm.ToolCall) (icon, desc string) {
 		d := fmt.Sprintf("search %q%s", str("pattern"), in(str("dir")))
 		if g := str("file_glob"); g != "" {
 			d += " (" + g + ")"
+		}
+		if mode := str("output_mode"); mode != "" && mode != "content" {
+			d += " [" + mode + "]"
 		}
 		return "🔍", d
 	case name == "find_files":

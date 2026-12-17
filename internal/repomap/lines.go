@@ -60,7 +60,9 @@ func parseLines(lang, src string) []Symbol {
 		return nil
 	}
 	var out []Symbol
-	for i, line := range strings.Split(src, "\n") {
+	lines := strings.Split(src, "\n")
+	defer func() { setRanges(lang, lines, out) }()
+	for i, line := range lines {
 		if len(line) > 1000 {
 			continue
 		}

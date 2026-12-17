@@ -178,7 +178,15 @@ Prerequisite for headless mode, subagents and proper tests.
   always-on tailnet machine; Tailscale/loopback only, token auth, QR pairing). Messages, approvals
   (incl. sudo), Stop and stdin from the phone; several sessions and machines per relay.
 - ⬜ Real isolation for commands (bubblewrap / Landlock / distrobox).
-- ⬜ Proper search API (SearXNG / Brave), HTML → markdown, parallel read-only tools.
+- ⬜ Proper search API (SearXNG / Brave), HTML → markdown.
+- ✅ Parallel read-only tools: read calls of one batch that need no approval run concurrently
+  (up to 8) when no write or command comes before them in the batch; results stay in order.
+- ✅ Context-lean reading: `read_file` `symbol` / `outline` (line ranges from repomap; Go exact,
+  others by patterns), large source files return their outline, reads capped at 15 KB so they end
+  with a "continue" note; `search_regex` grouped by file with totals, `context`, `output_mode: files`;
+  coder and explore prompts teach search → outline/symbol → range and batching.
+- ⬜ Next for context: supersede stale reads and mask old tool output (batched, cache-friendly);
+  definitions/references tool; small repo map in the system prompt; todo tool.
 - ✅ API keys in the OS keychain: `aig key set|list|delete|migrate` (Windows Credential Manager,
   macOS Keychain, Secret Service / KWallet / libsecret via go-keyring). config.json holds
   `"keyring:<name>"` references; env vars still override; plain-text keys keep working;

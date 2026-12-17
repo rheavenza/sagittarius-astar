@@ -13,7 +13,7 @@ import (
 // file. ok is false on a syntax error.
 func parseGo(path string, src []byte) (syms []Symbol, idents map[string]int, ok bool) {
 	fset := token.NewFileSet()
-	file, err := parser.ParseFile(fset, path, src, parser.SkipObjectResolution)
+	file, err := parser.ParseFile(fset, path, src, parser.SkipObjectResolution|parser.ParseComments)
 	if err != nil {
 		return nil, nil, false
 	}
@@ -65,6 +65,9 @@ func parseGo(path string, src []byte) (syms []Symbol, idents map[string]int, ok 
 				Sig:      clip(render(&fd)),
 				Line:     fset.Position(d.Pos()).Line,
 				Exported: d.Name.IsExported(),
+				Start:    docStart(fset, d.Doc, d.Pos()),
+				End:      fset.Position(d.End()).Line,
+				Recv:     recvName(d.Recv),
 			})
 		case *ast.GenDecl:
 			switch d.Tok {
@@ -72,12 +75,18 @@ func parseGo(path string, src []byte) (syms []Symbol, idents map[string]int, ok 
 				for _, spec := range d.Specs {
 					ts := spec.(*ast.TypeSpec)
 					one := &ast.GenDecl{Tok: token.TYPE, Specs: []ast.Spec{stripTypeDocs(ts)}}
+					doc, pos, end := ts.Doc, ts.Pos(), ts.End()
+					if !d.Lparen.IsValid() { // type X …: the decl holds the doc
+						doc, pos, end = d.Doc, d.Pos(), d.End()
+					}
 					syms = append(syms, Symbol{
 						Kind:     "type",
 						Names:    []string{ts.Name.Name},
 						Sig:      clip(render(one)),
 						Line:     fset.Position(ts.Pos()).Line,
 						Exported: ts.Name.IsExported(),
+						Start:    docStart(fset, doc, pos),
+						End:      fset.Position(end).Line,
 					})
 				}
 			case token.CONST, token.VAR:
@@ -104,11 +113,46 @@ func parseGo(path string, src []byte) (syms []Symbol, idents map[string]int, ok 
 					Sig:      clip(d.Tok.String() + " " + strings.Join(names, ", ") + typ),
 					Line:     fset.Position(d.Pos()).Line,
 					Exported: true,
+					Start:    docStart(fset, d.Doc, d.Pos()),
+					End:      fset.Position(d.End()).Line,
 				})
 			}
 		}
 	}
 	return syms, idents, true
+}
+
+// docStart is the first line of a declaration, its doc comment included.
+func docStart(fset *token.FileSet, doc *ast.CommentGroup, pos token.Pos) int {
+	if doc != nil {
+		return fset.Position(doc.Pos()).Line
+	}
+	return fset.Position(pos).Line
+}
+
+// recvName returns a method receiver's type name: "Agent" for (a *Agent)
+// and for (l *List[T]); "" for a plain function.
+func recvName(fl *ast.FieldList) string {
+	if fl == nil || len(fl.List) == 0 {
+		return ""
+	}
+	t := fl.List[0].Type
+	for {
+		switch e := t.(type) {
+		case *ast.StarExpr:
+			t = e.X
+		case *ast.IndexExpr:
+			t = e.X
+		case *ast.IndexListExpr:
+			t = e.X
+		case *ast.ParenExpr:
+			t = e.X
+		case *ast.Ident:
+			return e.Name
+		default:
+			return ""
+		}
+	}
 }
 
 // stripTypeDocs returns a copy of ts without doc/line comments on fields.
