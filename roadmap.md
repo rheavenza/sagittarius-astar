@@ -118,7 +118,7 @@ Prerequisite for headless mode, subagents and proper tests.
   - It gets 20 rounds; after that it must answer with no tools offered.
   - Allowed in plan mode.
   - ✅ Subagents can run on their own client (`subagent` in config: provider, model, API key), so they don't share the main key's rate limit.
-  - Later: running several explore calls in parallel.
+  - ✅ Several explore calls in one response run in parallel (up to 3), and every client waits for its key's requests-per-minute budget (`rate_limits`, hosted NIM 40).
 - ⬜ **Semantic search** (postponed): embeddings (NIM / Gemini) in SQLite with a
   `semantic_search` tool. Revisit after Phase 6, once there's real usage data for
   `repo_map` + `explore` + `project_overview`.

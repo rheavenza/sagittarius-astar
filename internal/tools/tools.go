@@ -305,7 +305,7 @@ Prefer specific, targeted commands. Avoid commands that start interactive sessio
 			Name: "explore",
 			Description: "Delegate a codebase question to a subagent that has a fresh context and local read-only tools (repo_map, search_regex, find_files, read_file, …). It investigates and returns its findings: direct answer, path:line evidence, how the pieces connect. " +
 				"Use it for broad questions that would take many searches and reads (\"where is X handled and how does it reach Y?\", \"what calls this and with which arguments?\"), so the raw output doesn't fill your context. " +
-				"Don't use it for a single lookup that one search_regex or read_file answers. You don't see its tool output: read the files yourself before editing them. Several independent questions can be separate explore calls.",
+				"Don't use it for a single lookup that one search_regex or read_file answers. You don't see its tool output: read the files yourself before editing them. Several independent questions can be separate explore calls in the same response: they run in parallel.",
 			Parameters: map[string]any{
 				"type": "object",
 				"properties": map[string]any{

@@ -362,7 +362,7 @@ type turn struct {
 	// the context budget.
 	ownProvider bool
 	// subErrShown: the broken-subagent-config warning was shown this turn.
-	subErrShown bool
+	subErrShown atomic.Bool
 	// sub marks an explore subagent turn: it never asks for approval and
 	// only gets toolDefs.
 	sub bool
@@ -555,6 +555,8 @@ func (t *turn) rateWaitNotice(d time.Duration, rpm int) {
 // runCalls executes a batch of tool calls. It returns true when the turn is
 // over (aborted); false means "stream again".
 func (t *turn) runCalls(ctx context.Context, calls []llm.ToolCall) bool {
+	parallel, wait := t.startParallelExplores(ctx, calls)
+	defer wait()
 	for i, call := range calls {
 		h := hashArguments(call.Args)
 		if call.Name == t.lastName && h == t.lastHash {
@@ -573,7 +575,12 @@ func (t *turn) runCalls(ctx context.Context, calls []llm.ToolCall) bool {
 			return false
 		}
 
-		out := t.execute(ctx, call)
+		var out outcome
+		if ch, ok := parallel[i]; ok {
+			out = <-ch
+		} else {
+			out = t.execute(ctx, call)
+		}
 
 		if ctx.Err() != nil {
 			content := out.content()

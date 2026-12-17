@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"strings"
+	"sync"
 
 	"github.com/clitorhea/sagittarius-astar.git/internal/llm"
 	"github.com/clitorhea/sagittarius-astar.git/internal/tools"
@@ -33,6 +34,63 @@ Your answer is read by the main agent, which has not seen your tool output, so m
 // exploreLimitMsg is sent when the subagent runs out of rounds.
 const exploreLimitMsg = "You have reached the exploration limit. Do not call more tools: answer the question now from what you have found, and say what remains unverified."
 
+// maxParallelExplores caps how many explore subagents of one batch run at
+// once (each is a stream of requests on the subagent key).
+const maxParallelExplores = 3
+
+type exploreTagKey struct{}
+
+// exploreTag is the prefix of an explore's progress notices: "explore", or
+// "explore 2" when several run in parallel.
+func exploreTag(ctx context.Context) string {
+	if s, ok := ctx.Value(exploreTagKey{}).(string); ok {
+		return s
+	}
+	return "explore"
+}
+
+// startParallelExplores starts the explore calls of a batch that has more
+// than one, at most maxParallelExplores at a time, through the normal
+// execute path (so plan mode and sub-turn rules still apply). runCalls
+// takes each outcome from parallel[i] in order. wait cancels the ones whose
+// results were not used (a loop breaker or an abort ended the batch) and
+// blocks until all have stopped, so none emits after the batch is over.
+func (t *turn) startParallelExplores(ctx context.Context, calls []llm.ToolCall) (parallel map[int]chan outcome, wait func()) {
+	var idx []int
+	for i, c := range calls {
+		if c.Name == "explore" {
+			idx = append(idx, i)
+		}
+	}
+	if len(idx) < 2 || t.sub {
+		return nil, func() {}
+	}
+	ctx, cancel := context.WithCancel(ctx)
+	sem := make(chan struct{}, maxParallelExplores)
+	var wg sync.WaitGroup
+	parallel = make(map[int]chan outcome, len(idx))
+	for n, i := range idx {
+		ch := make(chan outcome, 1)
+		parallel[i] = ch
+		wg.Add(1)
+		go func(call llm.ToolCall, tag string) {
+			defer wg.Done()
+			select {
+			case sem <- struct{}{}:
+				defer func() { <-sem }()
+			case <-ctx.Done():
+				ch <- outcome{err: fmt.Errorf("explore: aborted")}
+				return
+			}
+			ch <- t.execute(context.WithValue(ctx, exploreTagKey{}, tag), call)
+		}(calls[i], fmt.Sprintf("explore %d", n+1))
+	}
+	return parallel, func() {
+		cancel()
+		wg.Wait()
+	}
+}
+
 // exploreDefs are the tools an explore subagent may use: local read-only
 // tools, without explore itself (no recursion).
 func (a *Agent) exploreDefs() []llm.Tool {
@@ -61,11 +119,12 @@ func (t *turn) explore(ctx context.Context, call llm.ToolCall) outcome {
 		question += "\n\nHints from the main agent: " + strings.TrimSpace(hints)
 	}
 
+	tag := exploreTag(ctx)
 	t.emit(ToolStartEvent{Call: call, Auto: true})
 
 	provider, own := t.subagentProvider()
 	if own {
-		t.emit(NoticeEvent{Level: NoticeInfo, Text: "  ↳ explore on " + t.a.subagentClient().label})
+		t.emit(NoticeEvent{Level: NoticeInfo, Text: "  ↳ " + tag + " on " + t.a.subagentClient().label})
 	}
 
 	ch := make(chan Event, 64)
@@ -97,9 +156,9 @@ func (t *turn) explore(ctx context.Context, call llm.ToolCall) outcome {
 	for ev := range ch {
 		switch e := ev.(type) {
 		case ToolStartEvent:
-			t.emit(NoticeEvent{Level: NoticeInfo, Text: "  ↳ explore: " + describeCall(e.Call)})
+			t.emit(NoticeEvent{Level: NoticeInfo, Text: "  ↳ " + tag + ": " + describeCall(e.Call)})
 		case NoticeEvent: // rate-limit waits, retries
-			e.Text = "  ↳ explore: " + e.Text
+			e.Text = "  ↳ " + tag + ": " + e.Text
 			t.emit(e)
 		case ApprovalEvent:
 			e.Req.Deny() // unreachable: sub turns never ask (see turn.ask)
@@ -126,8 +185,7 @@ func (t *turn) explore(ctx context.Context, call llm.ToolCall) outcome {
 func (t *turn) subagentProvider() (p llm.Provider, own bool) {
 	sc := t.a.subagentClient()
 	if sc.err != nil {
-		if !t.subErrShown {
-			t.subErrShown = true
+		if t.subErrShown.CompareAndSwap(false, true) {
 			t.emit(NoticeEvent{Level: NoticeWarn, Text: "Subagent config: " + sc.err.Error() + "; using the main model."})
 		}
 		return t.provider, false

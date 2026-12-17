@@ -7,7 +7,9 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
+	"time"
 
 	"github.com/clitorhea/sagittarius-astar.git/internal/llm"
 	"github.com/clitorhea/sagittarius-astar.git/internal/summary"
@@ -276,4 +278,60 @@ func notices(evs []Event) []string {
 		}
 	}
 	return out
+}
+
+// parallelProvider answers the main turn with two explore calls, and each
+// subagent request only after both subagents are in flight at once.
+type parallelProvider struct {
+	mu      sync.Mutex
+	inSub   int
+	both    chan struct{}
+	overlap bool
+}
+
+func (p *parallelProvider) StreamChat(ctx context.Context, msgs []llm.Message, _ []llm.Tool, ch chan<- string) ([]llm.ToolCall, string, error) {
+	defer close(ch)
+	if strings.Contains(msgs[0].Content, "exploration subagent") {
+		p.mu.Lock()
+		p.inSub++
+		if p.inSub == 2 {
+			close(p.both)
+		}
+		p.mu.Unlock()
+		select {
+		case <-p.both:
+			p.mu.Lock()
+			p.overlap = true
+			p.mu.Unlock()
+		case <-time.After(2 * time.Second):
+		}
+		ch <- "answer to " + msgs[len(msgs)-1].Content
+		return nil, "", nil
+	}
+	if msgs[len(msgs)-1].Role == llm.RoleTool {
+		ch <- "done"
+		return nil, "", nil
+	}
+	return []llm.ToolCall{
+		{ID: "e1", Name: "explore", Args: map[string]any{"question": "q1"}},
+		{ID: "e2", Name: "explore", Args: map[string]any{"question": "q2"}},
+	}, "", nil
+}
+
+func TestExploreCallsRunInParallel(t *testing.T) {
+	p := &parallelProvider{both: make(chan struct{})}
+	a := New(Options{Provider: p, WorkspaceRoot: t.TempDir()})
+	evs, msgs := collect(t, a.Run(context.Background(), user("go")), nil)
+	if d := done(t, evs); d.Err != nil {
+		t.Fatal(d.Err)
+	}
+	if !p.overlap {
+		t.Fatal("the two explore subagents did not run at the same time")
+	}
+	assertAllCallsAnswered(t, msgs)
+	// Results stay in call order, each with its own answer.
+	if msgs[1].ToolCallID != "e1" || !strings.Contains(msgs[1].Content, "answer to q1") ||
+		msgs[2].ToolCallID != "e2" || !strings.Contains(msgs[2].Content, "answer to q2") {
+		t.Fatalf("history = %+v", msgs)
+	}
 }
