@@ -107,7 +107,18 @@ type Agent struct {
 
 	mode     atomic.Int32 // Mode
 	planMode atomic.Bool
+
+	restricted atomic.Bool
 }
+
+// SetRestricted marks the current turn as driven from outside the private
+// network (remote control over the internet): its commands can't use sudo or
+// otherwise gain root. It applies from the next command on; front-ends set it
+// before every turn and may turn it on, never off, during one.
+func (a *Agent) SetRestricted(on bool) { a.restricted.Store(on) }
+
+// Restricted reports whether commands currently run without privileges.
+func (a *Agent) Restricted() bool { return a.restricted.Load() }
 
 // Mode is the permission mode: how much the agent may do without asking.
 type Mode int32

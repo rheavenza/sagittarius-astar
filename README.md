@@ -364,15 +364,36 @@ The desktop never listens on a port. The relay passes the conversation through a
 | `/remote` | Connect and show the pairing QR code |
 | `/remote on` / `off` | Connect without the QR code / disconnect |
 | `/remote qr` | Show the pairing QR code again |
+| `/remote pair` | Pair one phone for use outside the tailnet (see below) |
 
 From the phone you can send messages (queued while a turn runs) and `/new`, `/clear`, `/compact`, `/plan`, `/go`, `/undo`, `/redo`, `/mode …` and `/model <id>`. Other commands only work in the terminal. Anyone with the token controls your sessions, sudo included. Keep it private: the QR code contains it, and `aig relay` writes it to `relay_token` with mode 0600.
+
+#### Outside the tailnet
+
+The relay can also be reached over the internet, by phones and computers without Tailscale. On the relay machine:
+
+```bash
+tailscale funnel status                     # which of 443, 8443 and 10000 are free?
+tailscale funnel --bg --https=8443 7879     # public HTTPS → the relay's public port, on loopback
+aig relay --public-url https://<relay host>.<tailnet>.ts.net:8443
+```
+
+Funnel only has those three ports, and turning it on for a port replaces what was served there. Give the relay a port of its own: pages on the same host and port could use a paired phone's key.
+
+Any HTTPS proxy that forwards WebSockets to `127.0.0.1:7879` works, but one that ends TLS elsewhere (Cloudflare Tunnel, for example) can read the traffic. Funnel ends it on the relay machine. Never expose the private port, 7878.
+
+- **Phones** are paired one by one: run `/remote pair` on a computer in the tailnet, or `aig relay pair` on the relay, and scan the code (it works once, for 10 minutes). The phone creates a key its browser can't export. The relay token opens nothing from outside. `aig relay devices` lists paired phones, `aig relay revoke <id>` disconnects one, and a phone unused for 30 days must pair again.
+- **Computers** outside the tailnet use the `https://` address as `"relay"` in `config.json`, with the same token. Plain `http://` is refused outside private networks.
+- **No sudo.** A turn started or approved from outside can't use sudo, or the cached sudo password, until you send a message from the terminal or the tailnet. On Linux its commands run with `no_new_privs`, so a script can't call sudo either. "Always allow" and the accept-edits and auto modes can't be turned on from outside.
+
+This limits root, not your user account: a paired phone can still approve commands that read or change your files, and in auto mode commands run without asking. On macOS only commands that name `sudo` are caught. MCP servers are separate processes and are not restricted. Revoke a lost phone right away.
 
 ### In-session commands
 
 | Command | Action |
 | ------------- | ------------------------------ |
 | `/help` or `/?` | Display help menu listing all commands and shortcuts |
-| `/remote [on\|off\|qr]` | Control this session from your phone (see Remote control) |
+| `/remote [on\|off\|qr\|pair]` | Control this session from your phone (see Remote control) |
 | `/history [query]` | Pick a saved conversation. Type to search names and messages (every word must match); the selected row shows the matching text. `Del` deletes |
 | `/load [id]` | Resume a conversation by its session ID (switches to its provider and model); without an ID, opens the picker |
 | `/save <name>` or `/rename <name>` | Save/rename the current session with a friendly name |

@@ -58,6 +58,9 @@ func WebSocketURL(relay, path string) (string, error) {
 	default:
 		return "", fmt.Errorf("relay URL %q: want http:// or https://", relay)
 	}
+	if u.Scheme == "ws" && !privateHost(u.Hostname()) {
+		return "", fmt.Errorf("relay URL %q: use https:// outside a private network (the token would be sent unencrypted)", relay)
+	}
 	u.Path = strings.TrimRight(u.Path, "/") + "/ws/" + path
 	u.RawQuery, u.Fragment = "", ""
 	return u.String(), nil

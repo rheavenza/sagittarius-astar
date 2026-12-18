@@ -85,6 +85,8 @@ func (m *Model) startTurn() tea.Cmd {
 	m.cancelTurn = cancel
 	m.cancelling = false
 	m.turnID++
+	m.agent.SetRestricted(m.publicInput) // before Run: it covers the whole turn
+	m.publicInput = false
 	m.events = m.agent.Run(ctx, m.history)
 	m.stream = newStreamState()
 	m.stats.begin(llm.PriceFor(m.activeModel, fc.Prices))
@@ -314,7 +316,9 @@ func (m Model) finishTurn(ev agent.DoneEvent) (Model, tea.Cmd) {
 				q += "\n" + cur // keep what was typed after queueing
 			}
 			m.textarea.SetValue(q)
+			m.publicInput, m.queuedPublic = m.queuedPublic, false
 			nm, cmd := m.update(tea.KeyMsg{Type: tea.KeyEnter})
+			nm.publicInput = false
 			return nm, tea.Batch(titleCmd, cmd)
 		}
 	}

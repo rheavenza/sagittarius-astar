@@ -216,6 +216,9 @@ func (t *turn) runCommand(ctx context.Context, call llm.ToolCall, auto bool) out
 		return outcome{err: fmt.Errorf("run_command: missing 'command' argument")}
 	}
 	command := original
+	if a.Restricted() && sandbox.UsesSudo(command) {
+		return outcome{err: sandbox.ErrPrivileged}
+	}
 
 	background, _ := call.Args["background"].(bool)
 	if background && sandbox.UsesSudo(command) {
@@ -247,6 +250,15 @@ func (t *turn) runCommand(ctx context.Context, call llm.ToolCall, auto bool) out
 		}
 	}
 
+	// Checked after the approval: an answer from outside restricts the turn,
+	// and the command may have been edited.
+	if a.Restricted() {
+		if sandbox.UsesSudo(command) {
+			return outcome{err: sandbox.ErrPrivileged}
+		}
+		ctx = sandbox.WithoutPrivileges(ctx)
+	}
+
 	if background {
 		if sandbox.UsesSudo(command) {
 			return outcome{err: fmt.Errorf("run_command: background commands can't use sudo")}
@@ -257,7 +269,7 @@ func (t *turn) runCommand(ctx context.Context, call llm.ToolCall, auto bool) out
 			run.Args[k] = v
 		}
 		run.Args["command"] = command
-		return t.startJob(run, command, auto)
+		return t.startJob(ctx, run, command, auto)
 	}
 
 	password := ""
@@ -347,6 +359,9 @@ func (t *turn) runChecks(ctx context.Context, call llm.ToolCall, auto bool) outc
 
 	t.ensureCheckpoint()
 	t.emit(ToolStartEvent{Call: call, Command: strings.Join(lines, " · "), Auto: auto})
+	if t.a.Restricted() {
+		ctx = sandbox.WithoutPrivileges(ctx)
+	}
 	results := tools.RunProjectChecks(ctx, pc, checks)
 	return outcome{result: tools.FormatCheckResults(results, len(checks))}
 }

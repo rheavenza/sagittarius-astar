@@ -103,10 +103,17 @@ var (
 
 // StartBackground starts command in the background with the same shell as
 // Execute. It is killed by Stop or StopAllJobs, never by a timeout. sudo is
-// refused: nobody could answer its prompt.
-func StartBackground(command string, opt Options) (*Job, error) {
+// refused: nobody could answer its prompt. parent is only read for
+// WithoutPrivileges; the job outlives it.
+func StartBackground(parent context.Context, command string, opt Options) (*Job, error) {
 	if UsesSudo(command) {
 		return nil, errors.New("background commands can't use sudo")
+	}
+	noPrivileges := withoutPrivileges(parent)
+	if noPrivileges {
+		if err := checkUnprivileged(command); err != nil {
+			return nil, err
+		}
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	var cmd *exec.Cmd
@@ -134,7 +141,7 @@ func StartBackground(command string, opt Options) (*Job, error) {
 	j := &Job{Command: command, Started: time.Now(), cancel: cancel, done: make(chan struct{})}
 	cmd.Stdout = j
 	cmd.Stderr = j
-	if err := cmd.Start(); err != nil {
+	if err := startCommand(cmd, noPrivileges); err != nil {
 		cancel()
 		return nil, fmt.Errorf("executor: failed to start command: %w", err)
 	}

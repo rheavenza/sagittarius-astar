@@ -23,9 +23,11 @@ import (
 )
 
 var (
-	flagRelayListen    []string
-	flagRelayPort      string
-	flagRelayShowToken bool
+	flagRelayListen     []string
+	flagRelayPort       string
+	flagRelayShowToken  bool
+	flagRelayPublicURL  string
+	flagRelayPublicPort string
 )
 
 var relayCmd = &cobra.Command{
@@ -39,7 +41,17 @@ tailnet connections there), never on the LAN.
 
 The token is read from $AIG_RELAY_TOKEN, else from relay_token next to
 config.json (created on first run). aig sessions need the same token in
-config.json: "remote": {"relay": "http://<this host>:7878", "token": "…"}.`,
+config.json: "remote": {"relay": "http://<this host>:7878", "token": "…"}.
+
+--public-url also makes it usable from outside the tailnet. It opens a second
+port on 127.0.0.1 that an HTTPS proxy must forward to, for example:
+
+  tailscale funnel status    (pick a free port: 443, 8443 or 10000)
+  tailscale funnel --bg --https=8443 7879
+  aig relay --public-url https://<this host>.<tailnet>.ts.net:8443
+
+Through it, phones need to be paired ('aig relay pair') instead of knowing the
+token, and can't use sudo. Never expose the private port (7878).`,
 	Args: cobra.NoArgs,
 	RunE: runRelay,
 }
@@ -48,6 +60,8 @@ func init() {
 	rootCmd.AddCommand(relayCmd)
 	relayCmd.Flags().StringSliceVar(&flagRelayListen, "listen", nil, "Address(es) to listen on, e.g. 100.89.143.50:7878 (default: Tailscale addresses, else 127.0.0.1)")
 	relayCmd.Flags().StringVar(&flagRelayPort, "port", "7878", "Port for the default addresses")
+	relayCmd.Flags().StringVar(&flagRelayPublicURL, "public-url", "", "Allow access from outside the tailnet through this https:// address")
+	relayCmd.Flags().StringVar(&flagRelayPublicPort, "public-port", "7879", "Loopback port the HTTPS proxy of --public-url forwards to")
 	relayCmd.Flags().BoolVar(&flagRelayShowToken, "show-token", false, "Print the token and exit")
 }
 
@@ -94,8 +108,27 @@ func runRelay(cmd *cobra.Command, _ []string) error {
 	}
 	relay := remote.NewRelay(token, logf)
 	srv := &http.Server{Handler: relay.Handler(), ReadHeaderTimeout: 10 * time.Second}
+	errc := make(chan error, len(addrs)+1)
 
-	errc := make(chan error, len(addrs))
+	var pub *http.Server
+	if flagRelayPublicURL != "" {
+		devices, err := remote.OpenDevices(filepath.Join(filepath.Dir(config.Path()), "relay_devices.json"))
+		if err != nil {
+			return fmt.Errorf("paired devices: %w", err)
+		}
+		if err := relay.EnablePublic(flagRelayPublicURL, devices); err != nil {
+			return err
+		}
+		// Only the proxy on this machine may connect: it adds the TLS.
+		ln, err := net.Listen("tcp", net.JoinHostPort("127.0.0.1", flagRelayPublicPort))
+		if err != nil {
+			return fmt.Errorf("public port: %w", err)
+		}
+		pub = &http.Server{Handler: relay.PublicHandler(), ReadHeaderTimeout: 10 * time.Second, IdleTimeout: time.Minute, MaxHeaderBytes: 16 << 10}
+		logf("relay: public side on http://%s for %s (%d paired devices)", ln.Addr(), flagRelayPublicURL, len(devices.List()))
+		go func() { errc <- pub.Serve(ln) }()
+	}
+
 	for _, a := range addrs {
 		ln, err := net.Listen("tcp", a)
 		if err != nil {
@@ -120,5 +153,8 @@ func runRelay(cmd *cobra.Command, _ []string) error {
 	}
 	sctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
 	defer cancel()
+	if pub != nil {
+		_ = pub.Shutdown(sctx)
+	}
 	return srv.Shutdown(sctx)
 }

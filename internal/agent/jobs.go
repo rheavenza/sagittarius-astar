@@ -1,6 +1,7 @@
 package agent
 
 import (
+	"context"
 	"fmt"
 	"sort"
 	"strings"
@@ -99,7 +100,7 @@ func jobDefinition() llm.Tool {
 }
 
 // startJob runs an approved background command.
-func (t *turn) startJob(run llm.ToolCall, command string, auto bool) outcome {
+func (t *turn) startJob(ctx context.Context, run llm.ToolCall, command string, auto bool) outcome {
 	a := t.a
 	if a.jobs.running() >= maxJobs {
 		return outcome{err: fmt.Errorf("run_command: %d background jobs are already running; stop one with the job tool first", maxJobs)}
@@ -107,7 +108,7 @@ func (t *turn) startJob(run llm.ToolCall, command string, auto bool) outcome {
 	workingDir, _ := run.Args["working_dir"].(string)
 	t.ensureCheckpoint()
 	t.emit(ToolStartEvent{Call: run, Command: command, Auto: auto})
-	j, err := sandbox.StartBackground(command, sandbox.Options{WorkingDir: workingDir})
+	j, err := sandbox.StartBackground(ctx, command, sandbox.Options{WorkingDir: workingDir})
 	if err != nil {
 		return outcome{err: fmt.Errorf("run_command: %w", err)}
 	}

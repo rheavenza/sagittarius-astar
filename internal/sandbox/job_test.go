@@ -3,13 +3,14 @@
 package sandbox
 
 import (
+	"context"
 	"strings"
 	"testing"
 	"time"
 )
 
 func TestBackgroundJobOutputAndStop(t *testing.T) {
-	j, err := StartBackground("echo start; sleep 30; echo never", Options{})
+	j, err := StartBackground(context.Background(), "echo start; sleep 30; echo never", Options{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -39,7 +40,7 @@ func TestBackgroundJobOutputAndStop(t *testing.T) {
 }
 
 func TestBackgroundJobExitAndBuffer(t *testing.T) {
-	j, err := StartBackground("head -c 1100000 /dev/zero | tr '\\0' x; exit 3", Options{})
+	j, err := StartBackground(context.Background(), "head -c 1100000 /dev/zero | tr '\\0' x; exit 3", Options{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -56,13 +57,13 @@ func TestBackgroundJobExitAndBuffer(t *testing.T) {
 	if len(out) != MaxJobBuffer || dropped != 1100000-MaxJobBuffer || next != 1100000 {
 		t.Fatalf("len %d dropped %d next %d", len(out), dropped, next)
 	}
-	if _, err := StartBackground("sudo true", Options{}); err == nil {
+	if _, err := StartBackground(context.Background(), "sudo true", Options{}); err == nil {
 		t.Fatal("sudo accepted")
 	}
 }
 
 func TestStopAllJobs(t *testing.T) {
-	j, err := StartBackground("sleep 30", Options{})
+	j, err := StartBackground(context.Background(), "sleep 30", Options{})
 	if err != nil {
 		t.Fatal(err)
 	}

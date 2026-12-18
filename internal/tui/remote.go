@@ -9,6 +9,7 @@ package tui
 // (re)connection everything is sent again.
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"hash/fnv"
@@ -25,6 +26,7 @@ import (
 	"github.com/clitorhea/sagittarius-astar.git/internal/config"
 	"github.com/clitorhea/sagittarius-astar.git/internal/llm"
 	"github.com/clitorhea/sagittarius-astar.git/internal/remote"
+	"github.com/clitorhea/sagittarius-astar.git/internal/sandbox"
 	"github.com/clitorhea/sagittarius-astar.git/internal/tools"
 )
 
@@ -88,9 +90,11 @@ func (m *Model) remoteCommand(arg string) tea.Cmd {
 		}
 		m.refreshViewport()
 		return nil
+	case "pair":
+		return m.pairDevice()
 	case "", "on", "qr", "status":
 	default:
-		m.appendOutput(errorStyle.Render("Usage: /remote [on|off|qr]"))
+		m.appendOutput(errorStyle.Render("Usage: /remote [on|off|qr|pair]"))
 		m.refreshViewport()
 		return nil
 	}
@@ -147,6 +151,12 @@ func (m *Model) stopRemote() {
 // showPairing prints the pairing link and its QR code.
 func (m *Model) showPairing() {
 	r := m.remote
+	if strings.HasPrefix(strings.ToLower(r.relay), "https://") {
+		// Outside the private network the token opens nothing on a phone, so
+		// don't show it: phones are paired one by one.
+		m.appendOutput(subtle("📡 Open " + r.relay + " on a paired phone. To pair a new one, run /remote pair on a computer in your tailnet, or `aig relay pair` on the relay."))
+		return
+	}
 	link := r.relay + "/#k=" + r.token
 	state := "connecting…"
 	if r.connected {
@@ -161,6 +171,47 @@ func (m *Model) showPairing() {
 		}
 	}
 	m.appendOutput(subtle("  or open " + r.relay + " and paste the token. /remote off stops."))
+}
+
+// remotePairMsg is the relay's answer to /remote pair.
+type remotePairMsg struct {
+	pairing remote.Pairing
+	err     error
+}
+
+// pairDevice asks the relay for a one-time link that pairs a phone for use
+// outside the private network.
+func (m *Model) pairDevice() tea.Cmd {
+	rc := config.RemoteSettings(m.fileConfig)
+	if rc.Relay == "" || rc.Token == "" {
+		m.appendOutput(errorStyle.Render("✗ No relay is configured; see /remote."))
+		m.refreshViewport()
+		return nil
+	}
+	m.appendOutput(subtle("📡 Asking the relay for a pairing code…"))
+	m.refreshViewport()
+	admin := remote.Admin{Relay: rc.Relay, Token: rc.Token}
+	return func() tea.Msg {
+		p, err := admin.Pair(context.Background())
+		return remotePairMsg{pairing: p, err: err}
+	}
+}
+
+func (m *Model) showPairCode(msg remotePairMsg) {
+	if msg.err != nil {
+		m.appendOutput(errorStyle.Render("✗ Pairing: " + cleanText(msg.err.Error())))
+		m.refreshViewport()
+		return
+	}
+	m.appendOutput(subtle(fmt.Sprintf("📡 Scan to pair one phone for use outside your tailnet (works once, until %s):", msg.pairing.Expires.Local().Format("15:04"))))
+	if lines, w, err := remote.QR(msg.pairing.Link); err == nil && w+2 <= m.viewport.Width {
+		for _, l := range lines {
+			m.appendOutput("  " + l)
+		}
+	}
+	m.appendOutput(subtle("  or open " + cleanText(msg.pairing.Link)))
+	m.appendOutput(subtle("  From outside, sudo and permission changes are blocked. `aig relay devices` lists paired phones."))
+	m.refreshViewport()
 }
 
 func subtle(s string) string { return lipgloss.NewStyle().Foreground(colorSubtext).Render(s) }
@@ -204,10 +255,14 @@ var remoteCommands = map[string]bool{
 	"/undo": true, "/redo": true, "/mode": true, "/model": true,
 }
 
+// handleRemoteFrame applies phone input. Input marked Public came from
+// outside the private network: it can't use sudo or loosen permissions, and
+// the commands of a turn it starts or approves run without privileges
+// (agent.SetRestricted).
 func (m Model) handleRemoteFrame(f *remote.Frame) (Model, tea.Cmd) {
 	switch f.Type {
 	case remote.TypeMessage:
-		return m.remoteMessage(f.Text)
+		return m.remoteMessage(f.Text, f.Public)
 	case remote.TypeApprove:
 		m.remoteApprove(f)
 	case remote.TypeCancel:
@@ -217,6 +272,11 @@ func (m Model) handleRemoteFrame(f *remote.Frame) (Model, tea.Cmd) {
 		}
 	case remote.TypeStdin:
 		if w := m.stdin; w != nil {
+			// The running command may have been started with sudo here.
+			if f.Public && !m.agent.Restricted() {
+				m.remoteNotice("warn", "This command was started at the terminal: it takes no input from outside.")
+				return m, nil
+			}
 			line := f.Text
 			m.appendOutput(subtle("📱 > " + cleanText(line)))
 			m.refreshViewport()
@@ -232,7 +292,7 @@ func (m Model) handleRemoteFrame(f *remote.Frame) (Model, tea.Cmd) {
 
 // remoteMessage submits text from the phone as if typed, or queues it
 // (type-ahead) while a turn runs.
-func (m Model) remoteMessage(text string) (Model, tea.Cmd) {
+func (m Model) remoteMessage(text string, public bool) (Model, tea.Cmd) {
 	text = strings.TrimSpace(text)
 	if text == "" {
 		return m, nil
@@ -243,8 +303,13 @@ func (m Model) remoteMessage(text string) (Model, tea.Cmd) {
 			m.remoteNotice("warn", name+" only works in the terminal.")
 			return m, nil
 		}
+		if public && name == "/mode" && loosensMode(strings.Fields(text)[1:]) {
+			m.remoteNotice("warn", "From outside your tailnet, /mode only accepts ask and plan.")
+			return m, nil
+		}
 	}
 	if m.events != nil {
+		m.queuedPublic = m.queuedPublic || public
 		if m.queued != "" {
 			m.queued += "\n" + text
 		} else {
@@ -263,10 +328,21 @@ func (m Model) remoteMessage(text string) (Model, tea.Cmd) {
 	}
 	draft := m.textarea.Value()
 	m.textarea.SetValue(text)
+	m.publicInput = public
 	nm, cmd := m.update(tea.KeyMsg{Type: tea.KeyEnter})
+	nm.publicInput = false
 	nm.textarea.SetValue(draft)
 	nm.textarea.Focus()
 	return nm, cmd
+}
+
+// loosensMode reports whether /mode args would allow more than asking.
+func loosensMode(args []string) bool {
+	if len(args) == 0 || (len(args) == 1 && args[0] == "plan") {
+		return false
+	}
+	mode, ok := agent.ParseMode(strings.Join(args, " "))
+	return !ok || mode != agent.ModeDefault
 }
 
 // remoteApprove answers the pending approval like the matching keys.
@@ -277,6 +353,23 @@ func (m *Model) remoteApprove(f *remote.Frame) {
 		return
 	}
 	yes := f.Decision == "yes"
+	if f.Public && f.Decision != "no" {
+		cmd := strings.TrimSpace(f.Command)
+		if cmd == "" {
+			cmd = req.Command
+		}
+		switch {
+		case req.Kind == agent.ApproveSudoPassword || sandbox.UsesSudo(cmd):
+			m.remoteNotice("warn", "sudo can only be approved at the terminal or from your tailnet.")
+			m.resendApproval()
+			return
+		case f.Decision == "always":
+			m.remoteNotice("warn", "From outside your tailnet you can only approve one request at a time.")
+			m.resendApproval()
+			return
+		}
+		m.agent.SetRestricted(true) // before the answer lets the command run
+	}
 	switch req.Kind {
 	case agent.ApproveCommand:
 		if !yes {
@@ -307,6 +400,14 @@ func (m *Model) remoteApprove(f *remote.Frame) {
 		default:
 			m.answer(func(r *agent.ApprovalRequest) { r.Deny() }, "✗ Rejected (from the phone).")
 		}
+	}
+}
+
+// resendApproval shows the pending approval again: the phone disabled its
+// buttons when it sent an answer that was then refused.
+func (m *Model) resendApproval() {
+	if m.remote != nil {
+		m.remote.apprReq = nil
 	}
 }
 
@@ -344,7 +445,7 @@ func (m *Model) syncRemote() {
 
 func (m *Model) syncHello() {
 	r := m.remote
-	info := remote.Info{Provider: m.activeProvider, Model: m.activeModel, Machine: r.machine, Dir: r.dir}
+	info := remote.Info{Provider: m.activeProvider, Model: m.activeModel, Machine: r.machine, Dir: r.dir, Proto: remote.ProtoPublic}
 	if s := m.activeSession; s != nil {
 		info.ID, info.Name = s.ID, s.Name
 	}

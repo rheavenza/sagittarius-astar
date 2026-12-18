@@ -6,6 +6,7 @@ import (
 	"embed"
 	"encoding/base64"
 	"encoding/json"
+	"errors"
 	"io/fs"
 	"log"
 	"net"
@@ -47,8 +48,9 @@ func tokenOK(got, want string) bool {
 
 // Relay forwards frames between hosts (aig TUIs) and clients (phones).
 type Relay struct {
-	token string
-	logf  func(format string, args ...any)
+	token  string
+	logf   func(format string, args ...any)
+	public *public // nil: private network only
 
 	mu      sync.Mutex
 	hosts   map[string]*hostConn
@@ -148,19 +150,27 @@ type hostConn struct {
 
 type clientConn struct {
 	*conn
-	host *hostConn // attached session; guarded by Relay.mu
+	host   *hostConn // attached session; guarded by Relay.mu
+	public bool      // connected from outside
+	device string    // paired device id (public only)
 }
 
-// Handler serves the phone page and both WebSocket endpoints.
+func staticFiles() http.Handler {
+	static, _ := fs.Sub(webFiles, "web")
+	return http.FileServer(http.FS(static))
+}
+
+// Handler serves the private side: the phone page, both WebSocket endpoints
+// and device management. Anyone with the token has full control, so it must
+// only be reachable from a private network (PublicHandler is for the rest).
 func (r *Relay) Handler() http.Handler {
 	mux := http.NewServeMux()
-	static, _ := fs.Sub(webFiles, "web")
-	files := http.FileServer(http.FS(static))
-	mux.Handle("/", securityHeaders(files))
-	mux.HandleFunc("/ws/host", r.serveHost)
-	mux.HandleFunc("/ws/client", r.serveClient)
+	mux.Handle("/", securityHeaders(staticFiles()))
+	mux.HandleFunc("/ws/host", func(w http.ResponseWriter, req *http.Request) { r.serveHost(w, req, false) })
+	mux.HandleFunc("/ws/client", func(w http.ResponseWriter, req *http.Request) { r.serveClient(w, req, false) })
+	r.adminRoutes(mux)
 	mux.HandleFunc("/healthz", func(w http.ResponseWriter, _ *http.Request) { _, _ = w.Write([]byte("ok\n")) })
-	return mux
+	return refuseProxied(mux)
 }
 
 func securityHeaders(h http.Handler) http.Handler {
@@ -188,11 +198,30 @@ var upgrader = websocket.Upgrader{
 	},
 }
 
-func (r *Relay) serveHost(w http.ResponseWriter, req *http.Request) {
+// hostAuthorized checks the bearer token and answers 401 if it is wrong.
+func (r *Relay) hostAuthorized(w http.ResponseWriter, req *http.Request) bool {
 	if !tokenOK(strings.TrimPrefix(req.Header.Get("Authorization"), "Bearer "), r.token) {
 		r.logf("relay: host from %s: bad token", req.RemoteAddr)
 		time.Sleep(time.Second)
 		http.Error(w, "unauthorized", http.StatusUnauthorized)
+		return false
+	}
+	return true
+}
+
+func (r *Relay) serveHost(w http.ResponseWriter, req *http.Request, fromPublic bool) {
+	if fromPublic {
+		release, ok := r.public.handshake()
+		if !ok {
+			http.Error(w, "busy", http.StatusServiceUnavailable)
+			return
+		}
+		authorized := r.hostAuthorized(w, req)
+		release()
+		if !authorized {
+			return
+		}
+	} else if !r.hostAuthorized(w, req) {
 		return
 	}
 	ws, err := upgrader.Upgrade(w, req, nil)
@@ -349,29 +378,58 @@ func (r *Relay) broadcastSessions() {
 	}
 }
 
-func (r *Relay) serveClient(w http.ResponseWriter, req *http.Request) {
-	ws, err := upgrader.Upgrade(w, req, nil)
+func (r *Relay) serveClient(w http.ResponseWriter, req *http.Request, fromPublic bool) {
+	release := func() {}
+	if fromPublic {
+		var ok bool
+		if release, ok = r.public.handshake(); !ok {
+			http.Error(w, "busy", http.StatusServiceUnavailable)
+			return
+		}
+		defer release()
+	}
+	up := upgrader
+	if fromPublic {
+		// The proxy may rewrite Host: compare with the configured URL.
+		up.CheckOrigin = func(req *http.Request) bool {
+			o := req.Header.Get("Origin")
+			return o == "" || strings.EqualFold(strings.TrimSuffix(o, ":443"), r.public.url)
+		}
+	}
+	ws, err := up.Upgrade(w, req, nil)
 	if err != nil {
 		return
 	}
-	c := &clientConn{conn: newConn(ws)}
+	c := &clientConn{conn: newConn(ws), public: fromPublic}
 	defer c.close()
 
-	// The token comes in the first frame, not the URL (no logs, no history).
+	nonce := NewToken()
+	c.queueFrame(Frame{Type: TypeChallenge, Public: fromPublic, Nonce: nonce})
+
+	// The credentials come in the first frame, not the URL (no logs, no history).
 	_ = ws.SetReadDeadline(time.Now().Add(authTimeout))
 	ws.SetReadLimit(clientReadLimit)
 	var auth Frame
-	if err := ws.ReadJSON(&auth); err != nil || auth.Type != TypeAuth || !tokenOK(auth.Token, r.token) {
-		r.logf("relay: client from %s: bad token", req.RemoteAddr)
+	authErr := ws.ReadJSON(&auth)
+	if authErr == nil {
+		authErr = r.authClient(c, auth, nonce)
+	}
+	if authErr != nil {
+		r.logf("relay: client from %s refused: %v", req.RemoteAddr, authErr)
 		time.Sleep(time.Second)
-		c.queueFrame(Frame{Type: TypeError, Error: "bad token"})
+		c.queueFrame(Frame{Type: TypeError, Error: authErr.Error()})
 		time.Sleep(200 * time.Millisecond) // let the writer send it
 		return
 	}
+	release()
 	c.keepAlive(clientReadLimit)
 	r.mu.Lock()
 	r.clients[c] = true
 	r.mu.Unlock()
+	// Revoked between the check and the registration: nobody else closes it.
+	if c.public && !r.public.devices.has(c.device) {
+		c.close()
+	}
 	c.queueFrame(Frame{Type: TypeSessions, Sessions: r.sessions()})
 	r.logf("relay: client connected from %s", req.RemoteAddr)
 
@@ -394,6 +452,37 @@ func (r *Relay) serveClient(w http.ResponseWriter, req *http.Request) {
 		h.mu.Unlock()
 	}
 	r.logf("relay: client from %s disconnected", req.RemoteAddr)
+}
+
+// authClient checks a phone's first frame: the relay token on the private
+// side, a paired device's signature (or a pairing code) on the public one.
+func (r *Relay) authClient(c *clientConn, f Frame, nonce string) error {
+	if !c.public {
+		if f.Type != TypeAuth || !tokenOK(f.Token, r.token) {
+			return errors.New("bad token")
+		}
+		return nil
+	}
+	p := r.public
+	switch f.Type {
+	case TypeAuth:
+		d, err := p.devices.Auth(f.Device, p.host, nonce, f.Sig)
+		if err != nil {
+			return err
+		}
+		c.device = d.ID
+		return nil
+	case TypePair:
+		d, err := p.devices.Pair(f.Code, f.Name, f.Key, p.host, nonce, f.Sig)
+		if err != nil {
+			return err
+		}
+		c.device = d.ID
+		r.logf("relay: paired device %s (%s)", d.ID, d.Name)
+		c.queueFrame(Frame{Type: TypePaired, Device: d.ID})
+		return nil
+	}
+	return errDevice
 }
 
 func (r *Relay) clientFrame(c *clientConn, f Frame) {
@@ -436,8 +525,18 @@ func (r *Relay) clientFrame(c *clientConn, f Frame) {
 			c.queueFrame(Frame{Type: TypeError, Error: "not attached to a session"})
 			return
 		}
+		if c.public {
+			h.mu.Lock()
+			proto := h.info.Proto
+			h.mu.Unlock()
+			if proto < ProtoPublic {
+				c.queueFrame(Frame{Type: TypeError, Error: "aig on that computer is too old for control from outside: update it"})
+				return
+			}
+			f.Password = "" // sudo is never available from outside
+		}
 		// Forward only the fields of the input frame.
-		h.queueFrame(Frame{Type: f.Type, Text: f.Text, ID: f.ID, Decision: f.Decision, Command: f.Command, Password: f.Password})
+		h.queueFrame(Frame{Public: c.public, Type: f.Type, Text: f.Text, ID: f.ID, Decision: f.Decision, Command: f.Command, Password: f.Password})
 	}
 }
 

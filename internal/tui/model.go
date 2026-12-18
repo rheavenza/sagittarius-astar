@@ -169,6 +169,10 @@ type Model struct {
 
 	// remote mirrors the session to a phone (remote.go); nil when off.
 	remote *remoteState
+	// publicInput / queuedPublic: the message being submitted / waiting in
+	// queued came (partly) from outside the private network.
+	publicInput  bool
+	queuedPublic bool
 
 	// showHelp displays the help panel over the conversation (help.go).
 	showHelp   bool
@@ -304,6 +308,10 @@ func (m Model) update(msg tea.Msg) (Model, tea.Cmd) {
 		m.loadHistory(m.history, true) // preserve scroll position on resize
 
 	case quickEditMsg:
+		return m, nil
+
+	case remotePairMsg:
+		m.showPairCode(msg)
 		return m, nil
 
 	case remoteMsg:
