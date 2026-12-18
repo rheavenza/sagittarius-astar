@@ -478,7 +478,7 @@ func (r *Relay) authClient(c *clientConn, f Frame, nonce string) error {
 			return err
 		}
 		c.device = d.ID
-		r.logf("relay: paired device %s (%s)", d.ID, d.Name)
+		r.logf("relay: paired device %s (%s), %d recovery codes left", d.ID, d.Name, p.devices.RecoveryLeft())
 		c.queueFrame(Frame{Type: TypePaired, Device: d.ID})
 		return nil
 	}

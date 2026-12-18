@@ -382,7 +382,8 @@ Funnel only has those three ports, and turning it on for a port replaces what wa
 
 Any HTTPS proxy that forwards WebSockets to `127.0.0.1:7879` works, but one that ends TLS elsewhere (Cloudflare Tunnel, for example) can read the traffic. Funnel ends it on the relay machine. Never expose the private port, 7878.
 
-- **Phones** are paired one by one: run `/remote pair` on a computer in the tailnet, or `aig relay pair` on the relay, and scan the code (it works once, for 10 minutes). The phone creates a key its browser can't export. The relay token opens nothing from outside. `aig relay devices` lists paired phones, `aig relay revoke <id>` disconnects one, and a phone unused for 30 days must pair again.
+- **Phones** are paired one by one: run `/remote pair` on a computer in the tailnet, or `aig relay pair` on the relay, and scan the code (it works once, for 10 minutes). The phone creates a key its browser can't export. The relay token opens nothing from outside. `aig relay devices` lists paired phones, `aig relay revoke <id>` disconnects one, and a phone unused for 90 days must pair again.
+- **Recovery codes** pair a phone when you can't reach a computer, for example after clearing the browser's data. `aig relay recovery` prints five; keep them in a password manager. Open the relay's public address and enter one. Each works once, and making new ones cancels the old.
 - **Computers** outside the tailnet use the `https://` address as `"relay"` in `config.json`, with the same token. Plain `http://` is refused outside private networks.
 - **No sudo.** A turn started or approved from outside can't use sudo, or the cached sudo password, until you send a message from the terminal or the tailnet. On Linux its commands run with `no_new_privs`, so a script can't call sudo either. "Always allow" and the accept-edits and auto modes can't be turned on from outside.
 
