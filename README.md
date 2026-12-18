@@ -389,6 +389,28 @@ Any HTTPS proxy that forwards WebSockets to `127.0.0.1:7879` works, but one that
 
 This limits root, not your user account: a paired phone can still approve commands that read or change your files, and in auto mode commands run without asking. On macOS only commands that name `sudo` are caught. MCP servers are separate processes and are not restricted. Revoke a lost phone right away.
 
+### Control by other agents (`aig mcp`)
+
+Claude Code, Codex, Gemini CLI, Cursor or any other MCP client can give tasks to an aig session that is already running, on this computer or another one, while you watch it live:
+
+```bash
+claude mcp add aig -- aig mcp        # Claude Code
+codex mcp add aig -- aig mcp         # Codex
+```
+
+Other clients take the same command, usually as `"mcpServers": {"aig": {"command": "aig", "args": ["mcp"]}}`. It needs the relay (`"remote"` in `config.json`, see above), its private address, and `/remote on` in the session to control (or `"auto": true`).
+
+The tools are `list_sessions`, `read_session`, `send_message`, `wait` and `stop`. Agents and scripts without MCP can use `aig remote sessions | read | send | wait | stop`, with `--json` for machine-readable output.
+
+Agents get less access than your phone:
+
+- They can't approve anything. The call returns `waiting_approval`, and you answer at the terminal or on your phone.
+- Their turns can't use sudo. Slash commands and `@file` in their messages do nothing.
+- They can only start a turn when aig is idle, and only stop turns that an agent started.
+- aig shows each message with the agent's name. The name is what the agent claims to be, not a verified identity.
+
+In auto mode aig runs an agent's tasks without asking, like yours. An agent that can read your `config.json` could take the relay token and act as your phone, so these limits guard against mistakes, not against a malicious program running as you.
+
 ### In-session commands
 
 | Command | Action |
