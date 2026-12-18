@@ -88,7 +88,8 @@ async function signChallenge(key, nonce) {
 }
 function deviceName() {
   const ua = navigator.userAgent;
-  const os = (ua.match(/Android|iPhone|iPad|Windows|Macintosh|Linux/) || ["device"])[0];
+  // In this order: Android's user agent also says Linux.
+  const os = ["Android", "iPhone", "iPad", "Windows", "Macintosh", "Linux"].find((n) => ua.includes(n)) || "device";
   const br = (ua.match(/Edg|Firefox|Chrome|Safari/) || ["browser"])[0];
   return `${os} ${br === "Edg" ? "Edge" : br}`;
 }
