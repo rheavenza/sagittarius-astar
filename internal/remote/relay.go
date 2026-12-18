@@ -153,6 +153,7 @@ type clientConn struct {
 	host   *hostConn // attached session; guarded by Relay.mu
 	public bool      // connected from outside
 	device string    // paired device id (public only)
+	agent  string    // another agent, not a person: limited input
 }
 
 func staticFiles() http.Handler {
@@ -348,6 +349,7 @@ func (h *hostConn) snapshot(c *clientConn) {
 	for i := range h.notices {
 		c.queueFrame(Frame{Type: TypeNotice, Notice: &h.notices[i]})
 	}
+	c.queueFrame(Frame{Type: TypeReady})
 }
 
 func (r *Relay) sessions() []Info {
@@ -404,7 +406,7 @@ func (r *Relay) serveClient(w http.ResponseWriter, req *http.Request, fromPublic
 	defer c.close()
 
 	nonce := NewToken()
-	c.queueFrame(Frame{Type: TypeChallenge, Public: fromPublic, Nonce: nonce})
+	c.queueFrame(Frame{Type: TypeChallenge, Public: fromPublic, Nonce: nonce, Proto: Proto})
 
 	// The credentials come in the first frame, not the URL (no logs, no history).
 	_ = ws.SetReadDeadline(time.Now().Add(authTimeout))
@@ -420,6 +422,9 @@ func (r *Relay) serveClient(w http.ResponseWriter, req *http.Request, fromPublic
 		c.queueFrame(Frame{Type: TypeError, Error: authErr.Error()})
 		time.Sleep(200 * time.Millisecond) // let the writer send it
 		return
+	}
+	if auth.Agent != "" {
+		c.agent = cleanName(auth.Agent)
 	}
 	release()
 	c.keepAlive(clientReadLimit)
@@ -525,6 +530,19 @@ func (r *Relay) clientFrame(c *clientConn, f Frame) {
 			c.queueFrame(Frame{Type: TypeError, Error: "not attached to a session"})
 			return
 		}
+		if c.agent != "" {
+			h.mu.Lock()
+			proto := h.info.Proto
+			h.mu.Unlock()
+			if proto < ProtoAgent {
+				c.queueFrame(Frame{Type: TypeError, Error: "aig on that computer is too old for agents: update it"})
+				return
+			}
+			if f.Type != TypeMessage && f.Type != TypeCancel {
+				c.queueFrame(Frame{Type: TypeError, Error: "agents can't approve requests or type into commands: the user does"})
+				return
+			}
+		}
 		if c.public {
 			h.mu.Lock()
 			proto := h.info.Proto
@@ -536,7 +554,7 @@ func (r *Relay) clientFrame(c *clientConn, f Frame) {
 			f.Password = "" // sudo is never available from outside
 		}
 		// Forward only the fields of the input frame.
-		h.queueFrame(Frame{Public: c.public, Type: f.Type, Text: f.Text, ID: f.ID, Decision: f.Decision, Command: f.Command, Password: f.Password})
+		h.queueFrame(Frame{Public: c.public, Agent: c.agent, Type: f.Type, Text: f.Text, ID: f.ID, Decision: f.Decision, Command: f.Command, Password: f.Password})
 	}
 }
 

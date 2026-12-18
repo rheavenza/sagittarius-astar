@@ -259,7 +259,12 @@ var remoteCommands = map[string]bool{
 // outside the private network: it can't use sudo or loosen permissions, and
 // the commands of a turn it starts or approves run without privileges
 // (agent.SetRestricted).
+//
+// Input from another agent (f.Agent) is limited further: see agentFrame.
 func (m Model) handleRemoteFrame(f *remote.Frame) (Model, tea.Cmd) {
+	if f.Agent != "" {
+		return m.agentFrame(f)
+	}
 	switch f.Type {
 	case remote.TypeMessage:
 		return m.remoteMessage(f.Text, f.Public)
@@ -287,6 +292,51 @@ func (m Model) handleRemoteFrame(f *remote.Frame) (Model, tea.Cmd) {
 		}
 	}
 	m.refreshViewport()
+	return m, nil
+}
+
+// agentFrame applies input from another agent (aig mcp, aig remote). It may
+// only start a turn when aig is idle, and stop a turn an agent started.
+// Approvals are the user's. The message is not typed into the input, so
+// slash commands and @file mentions in it do nothing: files are read through
+// the agent's tools and their approval rules.
+func (m Model) agentFrame(f *remote.Frame) (Model, tea.Cmd) {
+	name := cleanText(f.Agent)
+	switch f.Type {
+	case remote.TypeMessage:
+		text := strings.TrimSpace(f.Text)
+		if text == "" {
+			m.remoteNotice("warn", "The message is empty.")
+			return m, nil
+		}
+		if m.appState == stateSelecting {
+			m.appState = stateInput
+		}
+		if m.events != nil || m.appState != stateInput {
+			m.remoteNotice("warn", "aig is busy; wait for it to finish.")
+			return m, nil
+		}
+		m.showHelp = false
+		content := "[Message from another agent, " + name + ", not typed by the user]\n" + text
+		m = m.addUserMessage("🤖 "+name+" (agent)", text, content, nil)
+		m.publicInput = true // no sudo, like input from outside
+		m.turnAgent = name
+		return m, m.startTurn()
+	case remote.TypeCancel:
+		if m.events == nil {
+			return m, nil
+		}
+		if m.turnAgent == "" {
+			m.remoteNotice("warn", "Agents can't stop a turn the user started.")
+			return m, nil
+		}
+		if m.cancelTurn != nil && !m.cancelling {
+			m.appendOutput(subtle("🤖 " + name + " stopped this turn."))
+			m.cancelRunningTurn()
+		}
+		return m, nil
+	}
+	m.remoteNotice("warn", "Agents can't approve requests or type into commands.")
 	return m, nil
 }
 
@@ -445,7 +495,7 @@ func (m *Model) syncRemote() {
 
 func (m *Model) syncHello() {
 	r := m.remote
-	info := remote.Info{Provider: m.activeProvider, Model: m.activeModel, Machine: r.machine, Dir: r.dir, Proto: remote.ProtoPublic}
+	info := remote.Info{Provider: m.activeProvider, Model: m.activeModel, Machine: r.machine, Dir: r.dir, Proto: remote.Proto}
 	if s := m.activeSession; s != nil {
 		info.ID, info.Name = s.ID, s.Name
 	}

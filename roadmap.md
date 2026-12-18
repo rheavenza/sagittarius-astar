@@ -179,6 +179,8 @@ Prerequisite for headless mode, subagents and proper tests.
   (incl. sudo), Stop and stdin from the phone; several sessions and machines per relay.
 - ✅ Remote control outside the tailnet: `aig relay --public-url` (HTTPS proxy such as Funnel), paired device
   keys with revocation and recovery codes, no sudo (`no_new_privs` on Linux) and no permission changes from outside.
+- ✅ Control by other agents: `aig mcp` (any MCP client) and `aig remote` give tasks to live sessions through
+  the relay; approvals stay with the user.
 - ⬜ Real isolation for commands (bubblewrap / Landlock / distrobox).
 - ✅ Search API: Brave (key slot `brave`) or SearXNG, DuckDuckGo fallback. ⬜ HTML → markdown for web_fetch.
 - ✅ `git` tool (read-only, no approval); `list_directory depth` replaces `map_workspace` and `/map`;

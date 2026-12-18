@@ -21,6 +21,7 @@ const (
 	TypeStatus   = "status"   // Status
 	TypeApproval = "approval" // Approval (nil: none pending)
 	TypeNotice   = "notice"   // Notice
+	TypeReady    = "ready"    // relay → phone: the state sent on attach is complete
 
 	// phone → relay → host
 	TypeMessage = "message" // Text: a user message (or a few slash commands)
@@ -65,7 +66,11 @@ type Frame struct {
 
 	// Public marks phone input that came from outside the private network.
 	// Only the relay sets it.
-	Public bool   `json:"public,omitempty"`
+	Public bool `json:"public,omitempty"`
+	// Agent names the agent (not a person) that sent the input. It comes with
+	// auth; the relay then sets it on everything it forwards.
+	Agent  string `json:"agent,omitempty"`
+	Proto  int    `json:"proto,omitempty"` // challenge: the relay's version
 	Nonce  string `json:"nonce,omitempty"`
 	Device string `json:"device,omitempty"`
 	Code   string `json:"code,omitempty"`
@@ -77,6 +82,12 @@ type Frame struct {
 // ProtoPublic is the first Info.Proto whose host enforces Frame.Public. The
 // relay never forwards public input to an older one.
 const ProtoPublic = 2
+
+// ProtoAgent is the first version of relay and host that know Frame.Agent.
+const ProtoAgent = 3
+
+// Proto is this version, sent in Info.Proto and in the challenge.
+const Proto = ProtoAgent
 
 // Info describes a mirrored session.
 type Info struct {

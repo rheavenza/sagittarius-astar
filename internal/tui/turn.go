@@ -299,6 +299,7 @@ func (m Model) finishTurn(ev agent.DoneEvent) (Model, tea.Cmd) {
 		m.titleGenerated = true
 		titleCmd = m.generateSessionTitleCmd()
 	}
+	m.turnAgent = ""
 	m.resetToInput()
 
 	// Type-ahead: send the queued message now, unless the turn failed or was

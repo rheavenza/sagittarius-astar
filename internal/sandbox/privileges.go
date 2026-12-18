@@ -8,11 +8,11 @@ import (
 )
 
 // ErrPrivileged is returned when a command that may not gain root uses sudo.
-var ErrPrivileged = errors.New("sudo is blocked: this turn was driven from outside the private network. Continue at the terminal (or from the tailnet) to use sudo")
+var ErrPrivileged = errors.New("sudo is blocked: this turn was driven by another agent or from outside the private network. The user can send a message at the terminal (or from the tailnet) to use sudo")
 
 // errRunningAsRoot: no_new_privs takes nothing away from a process that is
 // already root.
-var errRunningAsRoot = errors.New("commands are blocked: aig runs as root and this turn was driven from outside the private network")
+var errRunningAsRoot = errors.New("commands are blocked: aig runs as root and this turn was driven by another agent or from outside the private network")
 
 type noPrivilegesKey struct{}
 

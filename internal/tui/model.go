@@ -173,6 +173,8 @@ type Model struct {
 	// queued came (partly) from outside the private network.
 	publicInput  bool
 	queuedPublic bool
+	// turnAgent is the other agent that started the running turn, if any.
+	turnAgent string
 
 	// showHelp displays the help panel over the conversation (help.go).
 	showHelp   bool
@@ -1295,16 +1297,21 @@ func (m *Model) saveSession() {
 
 // submitPrompt adds the user's message to history and renders it in the viewport.
 func (m Model) submitPrompt(input string) Model {
-	m.stickBottom = true
 	cwd, _ := os.Getwd()
 	content, atts := mention.Expand(input, cwd)
+	return m.addUserMessage("You", input, content, atts)
+}
+
+// addUserMessage records content as the user's message and shows input.
+func (m Model) addUserMessage(from, input, content string, atts []mention.Attachment) Model {
+	m.stickBottom = true
 	m.history = append(m.history, llm.Message{
 		Role:    llm.RoleUser,
 		Content: content,
 	})
 	m.saveSession()
 
-	label := userLabelStyle.Render("You")
+	label := userLabelStyle.Render(from)
 	m.outputLines = append(m.outputLines,
 		label,
 		lipgloss.NewStyle().Foreground(colorText).Render(cleanText(input)),
