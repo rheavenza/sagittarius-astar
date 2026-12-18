@@ -177,6 +177,8 @@ Prerequisite for headless mode, subagents and proper tests.
 - ✅ Remote control: `/remote` mirrors the live TUI session to a phone through `aig relay` (an
   always-on tailnet machine; Tailscale/loopback only, token auth, QR pairing). Messages, approvals
   (incl. sudo), Stop and stdin from the phone; several sessions and machines per relay.
+- ✅ Remote control outside the tailnet: `aig relay --public-url` (HTTPS proxy such as Funnel), paired device
+  keys with revocation, no sudo (`no_new_privs` on Linux) and no permission changes from outside.
 - ⬜ Real isolation for commands (bubblewrap / Landlock / distrobox).
 - ✅ Search API: Brave (key slot `brave`) or SearXNG, DuckDuckGo fallback. ⬜ HTML → markdown for web_fetch.
 - ✅ `git` tool (read-only, no approval); `list_directory depth` replaces `map_workspace` and `/map`;

@@ -29,12 +29,15 @@ const (
 	TypeStdin   = "stdin"   // Text: a line for the running command's stdin
 
 	// phone ↔ relay
-	TypeAuth     = "auth"     // phone → relay: Token
-	TypeSessions = "sessions" // relay → phone: Sessions
-	TypeAttach   = "attach"   // phone → relay: Session
-	TypeDetach   = "detach"   // phone → relay
-	TypeEnded    = "ended"    // relay → phone: the attached session went away
-	TypeError    = "error"    // relay → phone: Error
+	TypeChallenge = "challenge" // relay → phone, first: Public, Nonce
+	TypeAuth      = "auth"      // phone → relay: Token, or (public) Device and Sig
+	TypePair      = "pair"      // phone → relay (public): Code, Name, Key, Sig
+	TypePaired    = "paired"    // relay → phone: Device
+	TypeSessions  = "sessions"  // relay → phone: Sessions
+	TypeAttach    = "attach"    // phone → relay: Session
+	TypeDetach    = "detach"    // phone → relay
+	TypeEnded     = "ended"     // relay → phone: the attached session went away
+	TypeError     = "error"     // relay → phone: Error
 )
 
 // Frame is one message on either link. Only the fields of its Type are set.
@@ -59,7 +62,21 @@ type Frame struct {
 	Session  string `json:"session,omitempty"`
 	Sessions []Info `json:"sessions,omitempty"`
 	Error    string `json:"error,omitempty"`
+
+	// Public marks phone input that came from outside the private network.
+	// Only the relay sets it.
+	Public bool   `json:"public,omitempty"`
+	Nonce  string `json:"nonce,omitempty"`
+	Device string `json:"device,omitempty"`
+	Code   string `json:"code,omitempty"`
+	Name   string `json:"name,omitempty"`
+	Key    string `json:"key,omitempty"`
+	Sig    string `json:"sig,omitempty"`
 }
+
+// ProtoPublic is the first Info.Proto whose host enforces Frame.Public. The
+// relay never forwards public input to an older one.
+const ProtoPublic = 2
 
 // Info describes a mirrored session.
 type Info struct {
@@ -72,6 +89,7 @@ type Info struct {
 	Model     string `json:"model"`
 	State     string `json:"state,omitempty"` // copied from Status by the relay
 	Approval  bool   `json:"approval,omitempty"`
+	Proto     int    `json:"proto,omitempty"`     // host protocol version
 	Connected int64  `json:"connected,omitempty"` // unix seconds, set by the relay
 }
 

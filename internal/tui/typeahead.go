@@ -58,6 +58,7 @@ func (m *Model) unqueue() {
 		text += "\n" + cur
 	}
 	m.queued = ""
+	m.queuedPublic = false // whoever sends it from the input has seen it
 	m.textarea.SetValue(text)
 	m.textarea.CursorEnd()
 }

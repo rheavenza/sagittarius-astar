@@ -188,6 +188,13 @@ func ExecuteWithStdin(ctx context.Context, command string, stdin io.Reader, opts
 		opt = opts[0]
 	}
 
+	noPrivileges := withoutPrivileges(ctx)
+	if noPrivileges {
+		if err := checkUnprivileged(command); err != nil {
+			return nil, err
+		}
+	}
+
 	ceiling := MaxTimeout
 	if opt.MaxTimeout > 0 {
 		ceiling = opt.MaxTimeout
@@ -249,7 +256,10 @@ func ExecuteWithStdin(ctx context.Context, command string, stdin io.Reader, opts
 	cmd.Stdout = stdout
 	cmd.Stderr = stderr
 
-	err := cmd.Run()
+	err := startCommand(cmd, noPrivileges)
+	if err == nil {
+		err = cmd.Wait()
+	}
 
 	result := &Result{
 		Stdout: stdout.String(),

@@ -17,12 +17,20 @@ const S = {
   info: null, items: [], nodes: [],
   status: null, live: null, approval: null,
   sentApproval: 0, stdinMode: false,
+  public: false, pairCode: null,  // outside the private network
 };
 const want = () => sessionStorage.getItem("aig.attach"); // aig session id to (re)attach
 
 // The pairing link carries the token in the fragment (never sent to the
 // server); keep it and remove it from the address bar.
+// A #p= link carries a one-time pairing code instead (public side).
 (function takeToken() {
+  const p = location.hash.match(/[#&]p=([A-Za-z0-9_-]+)/);
+  if (p) {
+    S.pairCode = p[1];
+    history.replaceState(null, "", location.pathname);
+    return;
+  }
   const m = location.hash.match(/[#&]k=([A-Za-z0-9_-]+)/);
   if (m) {
     localStorage.setItem("aig.token", m[1]);
@@ -47,22 +55,94 @@ function banner(text) {
   $("banner").textContent = text || "";
 }
 
+// ── device key (public side) ────────────────────────────────────────────────
+// Outside the private network a phone proves who it is with a key made in
+// this browser. It is not extractable: scripts can use it but never read it.
+function keyStore(mode, fn) {
+  return new Promise((resolve, reject) => {
+    const open = indexedDB.open("aig", 1);
+    open.onupgradeneeded = () => open.result.createObjectStore("device");
+    open.onerror = () => reject(open.error);
+    open.onsuccess = () => {
+      const tx = open.result.transaction("device", mode);
+      const req = fn(tx.objectStore("device"));
+      tx.oncomplete = () => { open.result.close(); resolve(req.result); };
+      tx.onerror = tx.onabort = () => { open.result.close(); reject(tx.error); };
+    };
+  });
+}
+const loadDevice = () => keyStore("readonly", (s) => s.get("self"));
+const saveDevice = (d) => keyStore("readwrite", (s) => s.put(d, "self"));
+const forgetDevice = () => keyStore("readwrite", (s) => s.delete("self"));
+
+const b64url = (buf) => btoa(String.fromCharCode(...new Uint8Array(buf)))
+  .replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+async function signChallenge(key, nonce) {
+  const msg = new TextEncoder().encode(`aig-remote-device-v1\n${location.host}\n${nonce}`);
+  return b64url(await crypto.subtle.sign({ name: "ECDSA", hash: "SHA-256" }, key, msg));
+}
+function deviceName() {
+  const ua = navigator.userAgent;
+  const os = (ua.match(/Android|iPhone|iPad|Windows|Macintosh|Linux/) || ["device"])[0];
+  const br = (ua.match(/Edg|Firefox|Chrome|Safari/) || ["browser"])[0];
+  return `${os} ${br === "Edg" ? "Edge" : br}`;
+}
+
+// answerChallenge sends the credentials the relay's side asks for.
+async function answerChallenge(ws, f) {
+  S.public = !!f.public;
+  if (!S.public) {
+    const token = localStorage.getItem("aig.token");
+    if (token) ws.send(JSON.stringify({ type: "auth", token }));
+    else askToPair();
+    return;
+  }
+  localStorage.removeItem("aig.token"); // useless here: don't keep it around
+  if (S.pairCode) {
+    const code = S.pairCode;
+    S.pairCode = null;
+    const keys = await crypto.subtle.generateKey({ name: "ECDSA", namedCurve: "P-256" }, false, ["sign", "verify"]);
+    const key = b64url(await crypto.subtle.exportKey("raw", keys.publicKey));
+    S.newKey = keys.privateKey;
+    ws.send(JSON.stringify({ type: "pair", code, name: deviceName(), key, sig: await signChallenge(keys.privateKey, f.nonce) }));
+    return;
+  }
+  const d = await loadDevice();
+  if (d) ws.send(JSON.stringify({ type: "auth", device: d.id, sig: await signChallenge(d.key, f.nonce) }));
+  else askToPair();
+}
+
+// askToPair closes the link and shows the pairing screen.
+function askToPair(error) {
+  const ws = S.ws;
+  S.ws = null; S.authed = false; S.attached = null;
+  if (ws) ws.close();
+  banner("");
+  $("pair-help").textContent = S.public
+    ? "Run /remote pair in aig on a computer in your tailnet (or `aig relay pair` on the relay) and scan the QR code, or paste the link:"
+    : "Run /remote in aig and scan the QR code, or paste the relay token:";
+  $("pair-token").placeholder = S.public ? "pairing link" : "relay token";
+  $("pair-error").textContent = error || "";
+  show("pair");
+}
+
 // ── connection ──────────────────────────────────────────────────────────────
 function connect() {
-  const token = localStorage.getItem("aig.token");
-  if (!token) { show("pair"); return; }
   const ws = new WebSocket((location.protocol === "https:" ? "wss://" : "ws://") + location.host + "/ws/client");
   S.ws = ws;
-  ws.onopen = () => ws.send(JSON.stringify({ type: "auth", token }));
   ws.onmessage = (ev) => {
     let f;
     try { f = JSON.parse(ev.data); } catch { return; }
+    if (S.ws !== ws) return;
+    if (f.type === "challenge") {
+      answerChallenge(ws, f).catch((e) => { if (S.ws === ws) askToPair("This browser can't store a device key: " + e.message); });
+      return;
+    }
     handle(f);
   };
   ws.onclose = () => {
     if (S.ws !== ws) return;
     S.ws = null;
-    if (!S.authed && !localStorage.getItem("aig.token")) return;
     S.authed = false;
     banner("Disconnected from the relay — reconnecting…");
     setTimeout(connect, S.backoff);
@@ -81,10 +161,17 @@ function handle(f) {
     case "error":
       if (f.error === "bad token") {
         localStorage.removeItem("aig.token");
-        S.ws = null;
-        $("pair-error").textContent = "The relay refused this token.";
-        show("pair");
+        askToPair("The relay refused this token.");
+      } else if (f.error === "unknown device") {
+        forgetDevice().catch(() => {});
+        askToPair("This phone is no longer paired.");
+      } else if (S.public && !S.authed) {
+        askToPair(f.error);
       } else banner(f.error);
+      return;
+    case "paired":
+      saveDevice({ id: f.device, key: S.newKey }).catch((e) => banner("Paired for now only: " + e.message));
+      S.newKey = null;
       return;
     case "sessions":
       S.authed = true; S.backoff = 1000; banner("");
@@ -288,7 +375,9 @@ function renderApproval() {
   } else if (a.command) {
     box.append(el("pre", null, a.command));
   }
-  if (a.kind === "sudo") {
+  const local = S.public && (a.kind === "sudo" || (a.command && /\bsudo\b/.test(a.command)));
+  if (local) box.append(el("div", "hint", "This needs sudo: approve it at the terminal or from your tailnet. From here you can only deny it."));
+  if (a.kind === "sudo" && !local) {
     pw = el("input");
     pw.type = "password"; pw.autocomplete = "off"; pw.placeholder = "sudo password";
     box.append(pw);
@@ -307,8 +396,8 @@ function renderApproval() {
   yes.onclick = () => answer("yes");
   const no = el("button", "danger", "Deny");
   no.onclick = () => answer("no");
-  buttons.append(yes);
-  if (a.always) { const al = el("button", "ghost", a.always); al.onclick = () => answer("always"); buttons.append(al); }
+  if (!local) buttons.append(yes);
+  if (a.always && !S.public) { const al = el("button", "ghost", a.always); al.onclick = () => answer("always"); buttons.append(al); }
   buttons.append(no);
   box.append(buttons);
 }
@@ -350,7 +439,8 @@ $("pair-form").addEventListener("submit", (e) => {
   e.preventDefault();
   const t = $("pair-token").value.trim();
   if (!t) return;
-  localStorage.setItem("aig.token", t);
+  if (S.public) S.pairCode = (t.match(/[#&]p=([A-Za-z0-9_-]+)/) || [null, t])[1];
+  else localStorage.setItem("aig.token", t);
   $("pair-token").value = "";
   $("pair-error").textContent = "";
   connect();
