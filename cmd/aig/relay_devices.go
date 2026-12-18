@@ -1,6 +1,6 @@
 package main
 
-// aig relay pair | devices | revoke: manage the phones that may use the relay
+// aig relay pair | recovery | devices | revoke: manage the phones that may use the relay
 // from outside the private network.
 
 import (
@@ -41,6 +41,34 @@ var relayPairCmd = &cobra.Command{
 	},
 }
 
+var relayRecoveryCmd = &cobra.Command{
+	Use:   "recovery",
+	Short: "Make new recovery codes, which pair a phone when you can't run 'pair'",
+	Long: `Prints new recovery codes. Each pairs one phone, once, from anywhere: open the
+relay's public address and enter it there. Earlier codes stop working.
+
+Whoever has an unused code can pair their own phone, so keep them in a password
+manager. 'aig relay devices' shows how many are left.`,
+	Args: cobra.NoArgs,
+	RunE: func(cmd *cobra.Command, _ []string) error {
+		admin, err := relayAdmin()
+		if err != nil {
+			return err
+		}
+		r, err := admin.NewRecovery(cmd.Context())
+		if err != nil {
+			return err
+		}
+		out := cmd.OutOrStdout()
+		fmt.Fprintf(out, "Recovery codes for %s\n\n", r.URL)
+		for _, c := range r.Codes {
+			fmt.Fprintln(out, "  "+c)
+		}
+		fmt.Fprintln(out, "\nSave them in a password manager: they are not shown again. Each works once.\nEarlier codes no longer work.")
+		return nil
+	},
+}
+
 var relayDevicesCmd = &cobra.Command{
 	Use:   "devices",
 	Short: "List the phones paired for use outside the tailnet",
@@ -54,6 +82,11 @@ var relayDevicesCmd = &cobra.Command{
 		if err != nil {
 			return err
 		}
+		defer func() {
+			if r, err := admin.Recovery(cmd.Context()); err == nil {
+				fmt.Fprintf(cmd.OutOrStdout(), "%d recovery codes left (`aig relay recovery` makes new ones)\n", r.Left)
+			}
+		}()
 		if len(list) == 0 {
 			fmt.Fprintln(cmd.OutOrStdout(), "No paired devices. `aig relay pair` adds one.")
 			return nil
@@ -85,8 +118,8 @@ var relayRevokeCmd = &cobra.Command{
 }
 
 func init() {
-	relayCmd.AddCommand(relayPairCmd, relayDevicesCmd, relayRevokeCmd)
-	for _, c := range []*cobra.Command{relayPairCmd, relayDevicesCmd, relayRevokeCmd} {
+	relayCmd.AddCommand(relayPairCmd, relayRecoveryCmd, relayDevicesCmd, relayRevokeCmd)
+	for _, c := range []*cobra.Command{relayPairCmd, relayRecoveryCmd, relayDevicesCmd, relayRevokeCmd} {
 		c.Flags().StringVar(&flagRelayPort, "port", "7878", "Port of a relay on this machine")
 		c.SetContext(context.Background())
 	}

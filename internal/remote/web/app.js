@@ -75,6 +75,11 @@ const loadDevice = () => keyStore("readonly", (s) => s.get("self"));
 const saveDevice = (d) => keyStore("readwrite", (s) => s.put(d, "self"));
 const forgetDevice = () => keyStore("readwrite", (s) => s.delete("self"));
 
+// keepStorage asks the browser not to evict the key when space runs low.
+function keepStorage() {
+  if (navigator.storage && navigator.storage.persist) navigator.storage.persist().catch(() => {});
+}
+
 const b64url = (buf) => btoa(String.fromCharCode(...new Uint8Array(buf)))
   .replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
 async function signChallenge(key, nonce) {
@@ -83,7 +88,8 @@ async function signChallenge(key, nonce) {
 }
 function deviceName() {
   const ua = navigator.userAgent;
-  const os = (ua.match(/Android|iPhone|iPad|Windows|Macintosh|Linux/) || ["device"])[0];
+  // In this order: Android's user agent also says Linux.
+  const os = ["Android", "iPhone", "iPad", "Windows", "Macintosh", "Linux"].find((n) => ua.includes(n)) || "device";
   const br = (ua.match(/Edg|Firefox|Chrome|Safari/) || ["browser"])[0];
   return `${os} ${br === "Edg" ? "Edge" : br}`;
 }
@@ -119,9 +125,10 @@ function askToPair(error) {
   if (ws) ws.close();
   banner("");
   $("pair-help").textContent = S.public
-    ? "Run /remote pair in aig on a computer in your tailnet (or `aig relay pair` on the relay) and scan the QR code, or paste the link:"
+    ? "Run /remote pair in aig on a computer in your tailnet (or `aig relay pair` on the relay) and scan the QR code, or enter the link or a recovery code:"
     : "Run /remote in aig and scan the QR code, or paste the relay token:";
-  $("pair-token").placeholder = S.public ? "pairing link" : "relay token";
+  $("pair-token").placeholder = S.public ? "pairing link or recovery code" : "relay token";
+  $("pair-token").type = S.public ? "text" : "password";
   $("pair-error").textContent = error || "";
   show("pair");
 }
@@ -172,6 +179,7 @@ function handle(f) {
     case "paired":
       saveDevice({ id: f.device, key: S.newKey }).catch((e) => banner("Paired for now only: " + e.message));
       S.newKey = null;
+      keepStorage();
       return;
     case "sessions":
       S.authed = true; S.backoff = 1000; banner("");

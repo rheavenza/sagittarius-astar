@@ -97,6 +97,14 @@ type Pairing struct {
 	Expires time.Time `json:"expires"`
 }
 
+// Recovery is the state of the recovery codes. Codes is only set when they
+// have just been made.
+type Recovery struct {
+	Codes []string `json:"codes,omitempty"`
+	Left  int      `json:"left"`
+	URL   string   `json:"url"`
+}
+
 func (r *Relay) admin(h http.HandlerFunc) http.HandlerFunc {
 	return func(w http.ResponseWriter, req *http.Request) {
 		if !r.hostAuthorized(w, req) {
@@ -119,6 +127,19 @@ func (r *Relay) adminRoutes(mux *http.ServeMux) {
 		}
 		r.logf("relay: new pairing code")
 		writeJSON(w, Pairing{Link: r.public.url + "/#p=" + code, Expires: exp})
+	}))
+	mux.HandleFunc("POST /api/recovery", r.admin(func(w http.ResponseWriter, _ *http.Request) {
+		codes, err := r.public.devices.NewRecovery()
+		if err != nil {
+			r.logf("relay: recovery codes: %v", err)
+			http.Error(w, "the relay could not save the codes", http.StatusInternalServerError)
+			return
+		}
+		r.logf("relay: new recovery codes")
+		writeJSON(w, Recovery{Codes: codes, Left: len(codes), URL: r.public.url})
+	}))
+	mux.HandleFunc("GET /api/recovery", r.admin(func(w http.ResponseWriter, _ *http.Request) {
+		writeJSON(w, Recovery{Left: r.public.devices.RecoveryLeft(), URL: r.public.url})
 	}))
 	mux.HandleFunc("GET /api/devices", r.admin(func(w http.ResponseWriter, _ *http.Request) {
 		writeJSON(w, r.public.devices.List())
@@ -196,6 +217,18 @@ func (a Admin) call(ctx context.Context, method, path string, out any) error {
 func (a Admin) Pair(ctx context.Context) (p Pairing, err error) {
 	err = a.call(ctx, http.MethodPost, "/api/pair", &p)
 	return p, err
+}
+
+// NewRecovery replaces the recovery codes.
+func (a Admin) NewRecovery(ctx context.Context) (r Recovery, err error) {
+	err = a.call(ctx, http.MethodPost, "/api/recovery", &r)
+	return r, err
+}
+
+// Recovery tells how many recovery codes are left.
+func (a Admin) Recovery(ctx context.Context) (r Recovery, err error) {
+	err = a.call(ctx, http.MethodGet, "/api/recovery", &r)
+	return r, err
 }
 
 // Devices lists the paired devices.

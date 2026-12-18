@@ -20,7 +20,7 @@ const (
 	// PairingTTL is how long a pairing code can be used (once).
 	PairingTTL = 10 * time.Minute
 	// DeviceIdle: a device that hasn't connected for this long must pair again.
-	DeviceIdle = 30 * 24 * time.Hour
+	DeviceIdle = 90 * 24 * time.Hour
 
 	maxPairings   = 16
 	maxDeviceName = 60
@@ -39,17 +39,23 @@ type Device struct {
 // DeviceStore holds the paired devices (a JSON file) and the pending pairing
 // codes (memory only). It is safe for concurrent use.
 type DeviceStore struct {
-	path string
-	now  func() time.Time
+	path         string
+	recoveryPath string // next to path
+	now          func() time.Time
 
 	mu       sync.Mutex
 	devices  []Device
 	pairings map[string]time.Time // code → expiry
+	recovery []string             // hashes of the unused recovery codes
 }
 
 // OpenDevices loads the store at path; a missing file is an empty store.
 func OpenDevices(path string) (*DeviceStore, error) {
-	s := &DeviceStore{path: path, now: time.Now, pairings: map[string]time.Time{}}
+	s := &DeviceStore{path: path, recoveryPath: filepath.Join(filepath.Dir(path), "relay_recovery.json"), now: time.Now, pairings: map[string]time.Time{}}
+	var err error
+	if s.recovery, err = readRecovery(s.recoveryPath); err != nil {
+		return nil, err
+	}
 	b, err := os.ReadFile(path)
 	if errors.Is(err, os.ErrNotExist) {
 		return s, nil
@@ -65,14 +71,23 @@ func OpenDevices(path string) (*DeviceStore, error) {
 
 // save replaces the devices with next, on disk first. Caller holds s.mu.
 func (s *DeviceStore) save(next []Device) error {
-	b, err := json.MarshalIndent(next, "", "  ")
+	if err := writeJSONFile(s.path, next); err != nil {
+		return err
+	}
+	s.devices = next
+	return nil
+}
+
+// writeJSONFile atomically writes v to a file only the user can read.
+func writeJSONFile(path string, v any) error {
+	b, err := json.MarshalIndent(v, "", "  ")
 	if err != nil {
 		return err
 	}
-	if err := os.MkdirAll(filepath.Dir(s.path), 0o700); err != nil {
+	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
 		return err
 	}
-	f, err := os.CreateTemp(filepath.Dir(s.path), ".devices-*") // mode 0600
+	f, err := os.CreateTemp(filepath.Dir(path), ".relay-*") // mode 0600
 	if err != nil {
 		return err
 	}
@@ -82,10 +97,7 @@ func (s *DeviceStore) save(next []Device) error {
 		err = cerr
 	}
 	if err == nil {
-		err = os.Rename(f.Name(), s.path)
-	}
-	if err == nil {
-		s.devices = next
+		err = os.Rename(f.Name(), path)
 	}
 	return err
 }
@@ -109,24 +121,33 @@ func (s *DeviceStore) NewPairing() (string, time.Time, error) {
 }
 
 var (
-	errPairing = errors.New("this pairing code was already used or has expired")
+	errPairing = errors.New("this code is not valid: it was already used, replaced or has expired")
 	errDevice  = errors.New("unknown device")
 )
 
 // Pair registers a device that presents a valid code and proves that it
-// holds key's private half by signing the challenge. The code is spent even
-// if the rest fails.
+// holds key's private half by signing the challenge. code is a pairing code,
+// spent even if the rest fails, or a recovery code.
 func (s *DeviceStore) Pair(code, name, key, host, nonce, sig string) (Device, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	exp, ok := s.pairings[code]
 	delete(s.pairings, code)
 	now := s.now()
-	if !ok || !now.Before(exp) {
+	if ok && !now.Before(exp) {
 		return Device{}, errPairing
 	}
 	if !verifyDevice(key, host, nonce, sig) {
 		return Device{}, errors.New("bad device key")
+	}
+	if !ok {
+		valid, err := s.spendRecovery(code)
+		if err != nil {
+			return Device{}, errors.New("the relay could not use the recovery code")
+		}
+		if !valid {
+			return Device{}, errPairing
+		}
 	}
 	d := Device{ID: NewToken()[:16], Name: cleanName(name), Key: key, Created: now, LastSeen: now}
 	if err := s.save(append(append([]Device(nil), s.devices...), d)); err != nil {
