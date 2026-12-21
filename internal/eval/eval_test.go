@@ -137,3 +137,46 @@ func TestSummary(t *testing.T) {
 		}
 	}
 }
+
+func TestParseStreamLeadMode(t *testing.T) {
+	in := strings.Join([]string{
+		`{"type":"usage","input_tokens":4000,"context_window":8192}`,
+		`{"type":"tool_start","id":"1","name":"edit_file"}`,
+		`{"type":"tool_result","id":"1","name":"edit_file","result":"Lead mode: this edit changes 9 lines; …","denied":true}`,
+		`{"type":"tool_start","id":"2","name":"delegate"}`,
+		`{"type":"usage","input_tokens":5000,"subagent":true}`,
+		`{"type":"usage","input_tokens":7000,"subagent":true}`,
+		`{"type":"tool_result","id":"2","name":"delegate","result":"Worker report: …"}`,
+		`{"type":"tool_start","id":"3","name":"delegate"}`,
+		`{"type":"usage","input_tokens":4500,"context_window":8192}`,
+		`{"type":"result","requests":4,"tool_calls":3,"usage":{"input_tokens":20500,"output_tokens":900}}`,
+	}, "\n")
+	var r Result
+	if err := parseStream(strings.NewReader(in), &r); err != nil {
+		t.Fatal(err)
+	}
+	if r.PeakInput != 4500 || r.SubRequests != 2 || r.SubInputTokens != 12000 || r.PeakSubInput != 7000 ||
+		r.Delegations != 2 || r.LeadRefused != 1 {
+		t.Fatalf("result = %+v", r)
+	}
+}
+
+func TestSummaryWithModes(t *testing.T) {
+	s := Summary([]Result{
+		{Task: "a", Mode: "solo", Window: 8192, Passed: true, InputTokens: 10000, PeakInput: 7000, ToolCalls: 4, Seconds: 30},
+		{Task: "a", Mode: "lead", Window: 8192, Passed: true, InputTokens: 20000, SubInputTokens: 15000, PeakInput: 4000, PeakSubInput: 6000, ToolCalls: 3, Delegations: 2, LeadRefused: 1, Seconds: 60},
+	})
+	for _, want := range []string{
+		"| task | mode | window |",
+		"| a | solo | 8.2k | 1/1 | 10.0k | – | 7.0k | – | 4.0 | 0.0 | 0 |",
+		"| a | lead | 8.2k | 1/1 | 20.0k | 75% | 4.0k | 6.0k | 3.0 | 2.0 | 1 |",
+		"| **all** | lead | 8.2k | 1/1 |",
+	} {
+		if !strings.Contains(s, want) {
+			t.Errorf("summary lacks %q:\n%s", want, s)
+		}
+	}
+	if strings.Index(s, "| a | solo") > strings.Index(s, "| a | lead") {
+		t.Error("solo should come before lead")
+	}
+}

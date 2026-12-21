@@ -10,6 +10,7 @@ make eval                                   # all tasks at 8k, 16k and 32k, one 
 make eval WINDOWS=8192,16384 RUNS=3
 go run ./cmd/aig-eval -tasks fix-top-sellers -windows 8192 -model meta/llama-3.3-70b-instruct -provider nim
 go run ./cmd/aig-eval -lean off             # compare against lean mode turned off
+make eval MODES=solo,lead RUNS=3            # lead mode (aig --lead) against the agent coding itself
 ```
 
 It builds aig from this checkout (or uses `-aig path`), and uses your aig
@@ -37,6 +38,30 @@ At the end, a markdown table is printed:
 
 Models vary from run to run, so use `RUNS=3` or more before comparing two
 versions.
+
+## Lead mode vs solo
+
+`-modes solo,lead` (`MODES=solo,lead`) runs every task both ways: `solo` is
+plain aig, `lead` adds `--lead`, so the main agent splits the task and hands
+the coding to worker subagents. The two modes alternate within each run,
+so a slow patch at the provider hits both. Workers use your `subagent`
+config (and `worker_keys`), like in a normal session. When lead runs are
+in the results, the table gets more columns:
+
+| column | meaning |
+|---|---|
+| mode | `solo` or `lead` |
+| subagent share | the part of the input tokens spent by subagents (workers, explore) |
+| peak request | the largest request of the main agent (the lead), which is what lead mode should keep small |
+| peak subagent request | the largest request of a worker or explore |
+| delegations | delegate calls per run |
+| lead edits refused | times the lead tried an edit over its 5-line limit |
+
+What to look for: lead mode is worth it on a small window when it passes
+more tasks than solo, or the same with fewer compactions and overflows,
+at a token cost you accept. A high "lead edits refused" means the lead
+keeps trying to code itself, which is a prompt problem. Each JSON line also
+has `sub_requests`, `sub_input_tokens` and `peak_sub_input`.
 
 ## Tasks
 
