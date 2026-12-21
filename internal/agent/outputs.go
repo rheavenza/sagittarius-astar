@@ -72,7 +72,7 @@ func (s *outputStore) empty() bool {
 // the history; small results are returned unchanged.
 func (a *Agent) shrinkOutput(toolName, content string) string {
 	spill, preview, _ := a.outputLimits()
-	if len(content) <= spill || toolName == "read_output" || toolName == "explore" {
+	if len(content) <= spill || toolName == "read_output" || toolName == "explore" || toolName == "delegate" {
 		return content
 	}
 	id := a.outputs.put(content)

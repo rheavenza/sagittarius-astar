@@ -57,6 +57,7 @@ var (
 	flagQuiet          bool
 	flagPermissionMode string
 	flagListSessions   bool
+	flagLead           bool
 	flagContextWindow  int
 	flagLean           string
 
@@ -148,6 +149,10 @@ func init() {
 	rootCmd.PersistentFlags().StringVar(
 		&flagPermissionMode, "permission-mode", "",
 		"default | accept-edits | auto | plan (overrides permission_mode in config)",
+	)
+	rootCmd.PersistentFlags().BoolVar(
+		&flagLead, "lead", false,
+		"Lead mode: the agent plans and verifies, and delegates coding to worker subagents (also lead_mode in config, /lead)",
 	)
 	rootCmd.PersistentFlags().StringVarP(
 		&flagModel, "model", "m", "",
@@ -449,6 +454,10 @@ func setup() (_ *runtime, err error) {
 			logger.L.Warn("unknown permission_mode in config, using default", "value", pm)
 		}
 	}
+	if flagLead || fc.LeadMode {
+		ag.SetLeadMode(true)
+	}
+	ag.SetWorkersAsk(fc.LeadWorkersAsk)
 	ag.SetContextWindow(lean.window)
 	ag.SetLeanMode(lean.mode)
 	if sp, label, _, err := config.SubagentClient(fc, string(cfg.Provider), cfg.Model); sp != nil || err != nil {

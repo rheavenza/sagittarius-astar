@@ -44,6 +44,7 @@ var helpEntries = []helpEntry{
 	{"Mode", "/mode <m>", "ask | edits | auto | plan"},
 	{"Mode", "/plan [task]", "Read-only investigation, then a plan (/plan off to exit)"},
 	{"Mode", "/go", "Approve the plan and implement it"},
+	{"Mode", "/lead [on|off]", "Tech-lead mode: the agent plans and verifies, coding workers write the code"},
 	{"Mode", "/approve-tools on|off", "Shortcut for /mode auto | /mode ask"},
 	{"Safety net", "/undo, /redo", "Revert / re-apply the last turn's file changes"},
 	{"Safety net", "/diff", "All changes since the session's first checkpoint"},

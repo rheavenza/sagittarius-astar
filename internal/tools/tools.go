@@ -614,6 +614,8 @@ func Execute(ctx context.Context, call llm.ToolCall) (result string, pw *Pending
 	// ── explore ──────────────────────────────────────────────────────────────
 	case "explore":
 		return "", nil, fmt.Errorf("explore is run by the agent, not tools.Execute")
+	case "delegate":
+		return "", nil, fmt.Errorf("delegate is run by the agent, not tools.Execute")
 
 	// ── project_overview ─────────────────────────────────────────────────────
 	case "project_overview":

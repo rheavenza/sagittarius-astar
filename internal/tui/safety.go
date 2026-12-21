@@ -135,6 +135,24 @@ func (m Model) handleSafetyCommand(input string) (Model, tea.Cmd, bool) {
 			return m, m.startTurn(), true
 		}
 
+	case "/lead":
+		switch arg {
+		case "off", "0", "no":
+			m.agent.SetLeadMode(false)
+			m.appendOutput(ok.Render("✓ Lead mode off — the agent writes code itself again."))
+		case "", "on":
+			if arg == "" && m.agent.LeadMode() {
+				m.appendOutput(sub.Render("👷 Lead mode is on (/lead off to leave it). Workers are subagents: " + m.subagentStatus()))
+				break
+			}
+			m.agent.SetLeadMode(true)
+			m.appendOutput(lipgloss.NewStyle().Foreground(colorAccent).Bold(true).Render(
+				"👷 Lead mode on — the agent splits the work, delegates coding to workers and verifies it; it only makes tiny edits itself. /lead off to exit."))
+			m.appendOutput(sub.Render("  Workers are subagents: " + m.subagentStatus()))
+		default:
+			m.appendOutput(errorStyle.Render("✗ Usage: /lead [on|off]"))
+		}
+
 	case "/mode":
 		switch arg {
 		case "":

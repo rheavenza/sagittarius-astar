@@ -43,8 +43,8 @@ const deniedToolMsg = "The user denied this tool call. Do not retry it without a
 
 // ask emits an approval request and waits for the answer (or cancellation).
 func (t *turn) ask(ctx context.Context, req *ApprovalRequest) (ApprovalReply, bool) {
-	if t.sub {
-		return ApprovalReply{}, false // subagents can't reach the user
+	if t.sub && t.worker == nil {
+		return ApprovalReply{}, false // explore subagents can't reach the user
 	}
 	t.emit(ApprovalEvent{Req: req})
 	select {
@@ -97,7 +97,16 @@ func (t *turn) execute(ctx context.Context, call llm.ToolCall) outcome {
 		return outcome{err: fmt.Errorf("unknown tool: %s", call.Name)}
 	}
 
-	if t.sub {
+	if t.worker != nil {
+		if ok, why := workerAllowed(call.Name, call.Args); !ok {
+			return deniedOutcome(why)
+		}
+		if risk == tools.RiskRead {
+			if need, reason := tools.NeedsApproval(call, a.workspaceRoot); need {
+				return deniedOutcome("Workers read only inside the workspace (" + reason + ").")
+			}
+		}
+	} else if t.sub {
 		if risk != tools.RiskRead || call.Name == "explore" || call.Name == "todo_write" || call.Name == "job" || call.Name == moreToolsName {
 			return deniedOutcome("Explore subagents may only use local read-only tools.")
 		}
@@ -108,6 +117,11 @@ func (t *turn) execute(ctx context.Context, call llm.ToolCall) outcome {
 	switch call.Name {
 	case "explore":
 		return t.explore(ctx, call)
+	case "delegate":
+		if !t.lead {
+			return deniedOutcome("delegate is only available in lead mode.")
+		}
+		return t.delegate(ctx, call)
 	case "read_output":
 		t.emit(ToolStartEvent{Call: call, Auto: true})
 		return t.a.readOutput(call)
@@ -124,6 +138,9 @@ func (t *turn) execute(ctx context.Context, call llm.ToolCall) outcome {
 
 	switch risk {
 	case tools.RiskExec:
+		if t.worker.trustedCommand(call) {
+			auto = true // destructive commands still ask (runCommand / runChecks)
+		}
 		if call.Name == "run_checks" {
 			return t.runChecks(ctx, call, auto)
 		}
@@ -177,9 +194,18 @@ func (t *turn) write(ctx context.Context, call llm.ToolCall) outcome {
 		}
 		return outcome{err: err}
 	}
+	if t.worker != nil && !t.worker.owns(pw.Path) {
+		return deniedOutcome(fmt.Sprintf("You don't own %s. You may only change: %s. If the task needs this file changed, say so in your report.",
+			t.a.relPath(pw.Path), t.worker.ownedList(t.a)))
+	}
+	if t.lead {
+		if big, n := leadEditTooLarge(pw.Original, pw.Content); big {
+			return deniedOutcome(fmt.Sprintf("Lead mode: this edit changes %d lines; you may only make edits of up to %d lines yourself. Delegate it to a worker with delegate.", n, leadEditMaxLines))
+		}
+	}
 
 	mode := t.a.Mode()
-	auto := (mode == ModeAcceptEdits || mode == ModeAuto) &&
+	auto := (mode == ModeAcceptEdits || mode == ModeAuto || t.worker.trusted()) &&
 		t.a.workspaceRoot != "" && workspace.IsInside(t.a.workspaceRoot, pw.Path)
 	if !auto {
 		title := call.Name + ": " + pw.Path

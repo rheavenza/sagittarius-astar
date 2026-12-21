@@ -388,6 +388,9 @@ func (m Model) toolStartLine(ev agent.ToolStartEvent) string {
 	case ev.Call.Name == "explore":
 		q, _ := ev.Call.Args["question"].(string)
 		return style.Render("🔭 explore: " + tools.TruncateUTF8(q, 200))
+	case ev.Call.Name == "delegate":
+		task, _ := ev.Call.Args["task"].(string)
+		return style.Render("👷 delegate: " + tools.TruncateUTF8(task, 200))
 	case ev.Call.Name == "run_checks":
 		prefix := "✅ run_checks"
 		if ev.Auto {
@@ -414,7 +417,7 @@ func (m *Model) renderToolResult(ev agent.ToolResultEvent) {
 		if !quietResult(name) {
 			m.appendOutput(lipgloss.NewStyle().Foreground(colorGreen).Render(fmt.Sprintf("✓ Tool %s done", name)))
 		}
-		if name == "run_command" || name == "run_checks" || name == "explore" || name == "job" {
+		if name == "run_command" || name == "run_checks" || name == "explore" || name == "delegate" || name == "job" {
 			m.appendOutput(m.outputBlock(execResultStyle, name, ev.Result))
 		}
 		m.renderPostEditCheck(ev.Result)

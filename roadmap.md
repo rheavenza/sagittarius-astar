@@ -119,6 +119,12 @@ Prerequisite for headless mode, subagents and proper tests.
   - Allowed in plan mode.
   - ✅ Subagents can run on their own client (`subagent` in config: provider, model, API key), so they don't share the main key's rate limit.
   - ✅ Several explore calls in one response run in parallel (up to 3), and every client waits for its key's requests-per-minute budget (`rate_limits`, hosted NIM 40).
+- ✅ **Lead mode, phase 1**: `/lead`, `--lead`, `lead_mode`. The main agent plans, delegates coding to a
+  worker subagent with `delegate(task, files, context, check)` and verifies the worker's diff; it may
+  only make edits of up to 5 lines itself. Workers may write only the files they were given, and their
+  approvals reach the user.
+  - ⬜ Phase 2: several workers in parallel with file-ownership locks, optional key per worker.
+  - ⬜ Phase 3: compare lead mode with solo mode in `make eval`.
 - ⬜ **Semantic search** (postponed): embeddings (NIM / Gemini) in SQLite with a
   `semantic_search` tool. Revisit after Phase 6, once there's real usage data for
   `repo_map` + `explore` + `project_overview`.

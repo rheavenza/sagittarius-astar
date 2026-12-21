@@ -175,7 +175,8 @@ func quietResult(name string) bool {
 
 // outputBlock renders command / check / explore output, collapsed when long
 // unless m.expandOutput is set. Commands keep their tail (errors and
-// summaries come last); explore keeps its head (the answer comes first).
+// summaries come last); explore and delegate keep their head (the answer
+// or report comes first).
 func (m Model) outputBlock(style lipgloss.Style, name, content string) string {
 	content = strings.TrimRight(cleanText(content), "\n")
 	lines := strings.Split(content, "\n")
@@ -184,7 +185,7 @@ func (m Model) outputBlock(style lipgloss.Style, name, content string) string {
 	}
 	hidden := len(lines) - collapsedTail
 	hint := lipgloss.NewStyle().Foreground(colorSubtext).Italic(true)
-	if name == "explore" {
+	if name == "explore" || name == "delegate" {
 		body := m.block(style, strings.Join(lines[:collapsedTail], "\n"))
 		return body + "\n" + hint.Render(fmt.Sprintf("  ⋯ %d more lines · Ctrl+O to expand", hidden))
 	}
