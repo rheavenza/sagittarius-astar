@@ -162,6 +162,7 @@ type searchOpts struct {
 	caseInsensitive bool
 	mode            string // "content" (default) or "files"
 	context         int    // lines of context around each shown match
+	maxOutput       int    // bytes of rendered content; 0 = maxSearchOutput
 }
 
 // hit is one matching line.
@@ -202,6 +203,9 @@ func searchFiles(ctx context.Context, pattern, dir string, o searchOpts) (string
 		return "", fmt.Errorf("search_regex: output_mode must be \"content\" or \"files\", not %q", o.mode)
 	}
 	o.context = max(0, min(o.context, maxSearchContext))
+	if o.maxOutput <= 0 {
+		o.maxOutput = limitsFrom(ctx).SearchBytes
+	}
 
 	var hits []hit
 	capped := false
@@ -222,7 +226,7 @@ func searchFiles(ctx context.Context, pattern, dir string, o searchOpts) (string
 	if o.mode == "files" {
 		return renderSearchFiles(hits, capped), nil
 	}
-	return renderSearchContent(hits, capped, dir, o.context), nil
+	return renderSearchContent(hits, capped, dir, o.context, o.maxOutput), nil
 }
 
 // groupHits groups hits by path, keeping the order files were found in.
@@ -264,12 +268,12 @@ func renderSearchFiles(hits []hit, capped bool) string {
 	return b.String()
 }
 
-func renderSearchContent(hits []hit, capped bool, dir string, context int) string {
+func renderSearchContent(hits []hit, capped bool, dir string, context, maxOutput int) string {
 	order, by := groupHits(hits)
 	var b strings.Builder
 	shown := 0
 	for _, p := range order {
-		if shown >= maxSearchMatches || b.Len() > maxSearchOutput {
+		if shown >= maxSearchMatches || b.Len() > maxOutput {
 			break
 		}
 		fh := by[p]

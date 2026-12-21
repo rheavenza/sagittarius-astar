@@ -52,6 +52,7 @@ var nativeRisk = map[string]Risk{
 	"read_output":      RiskRead, // run by the agent (its output store)
 	"todo_write":       RiskRead, // run by the agent (a list in the conversation)
 	"job":              RiskRead, // run by the agent: reads or stops jobs it started
+	"more_tools":       RiskRead, // run by the agent: enables optional tools (lean mode)
 	"web_search":       RiskNetwork,
 	"web_fetch":        RiskNetwork,
 	"web_scrape":       RiskNetwork,

@@ -92,3 +92,30 @@ func TestRenderRepoMapAndContextBlock(t *testing.T) {
 		t.Errorf("block = %q", block)
 	}
 }
+
+func TestFitInstructions(t *testing.T) {
+	files := []InstructionFile{
+		{Path: "/g/AGENTS.md", Content: strings.Repeat("global rule\n", 50)}, // 600 B
+		{Path: "/r/AGENTS.md", Content: strings.Repeat("repo rule\n", 1000)}, // 10 KB
+	}
+	if got := FitInstructions(files, 1<<20); got[1].Content != files[1].Content {
+		t.Fatal("trimmed although it fits")
+	}
+	got := FitInstructions(files, 4000)
+	total := 0
+	for _, f := range got {
+		total += len(f.Content)
+	}
+	if total > 4000 {
+		t.Fatalf("total %d > 4000", total)
+	}
+	if got[0].Content != files[0].Content {
+		t.Error("small file was cut")
+	}
+	if !strings.Contains(got[1].Content, "read_file /r/AGENTS.md for the rest") {
+		t.Errorf("no note on the cut file: %q", got[1].Content[len(got[1].Content)-120:])
+	}
+	if files[1].Content != strings.Repeat("repo rule\n", 1000) {
+		t.Error("input modified")
+	}
+}

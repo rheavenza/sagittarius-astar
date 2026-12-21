@@ -104,6 +104,9 @@ type Agent struct {
 	jobs           jobTable
 	checkpoints    Checkpointer
 	allowedTools   map[string]bool // tools the user chose to always allow (ApprovalRequest.Allowable)
+	extraTools     map[string]bool // optional tools enabled with more_tools (lean mode)
+
+	leanMode atomic.Int32 // LeanMode
 
 	mode     atomic.Int32 // Mode
 	planMode atomic.Bool
@@ -365,6 +368,8 @@ type turn struct {
 
 	planMode      bool
 	tailNote      string // appended to each request as a final system note (not stored)
+	lastEstimate  int    // calibrated token estimate of the last request
+	overflowRetry bool   // a context-overflow error was already retried this turn
 	checkpointed  bool   // a checkpoint was taken this turn
 	compactFailed bool   // a summary request failed: don't retry this turn
 	compactWarned bool   // "nothing to compact" was reported this turn
@@ -441,6 +446,9 @@ func (t *turn) run(ctx context.Context) {
 				t.emit(DoneEvent{Aborted: true})
 				return
 			}
+			if t.recoverOverflow(err) {
+				continue
+			}
 			t.emit(DoneEvent{Err: err})
 			return
 		}
@@ -452,7 +460,8 @@ func (t *turn) run(ctx context.Context) {
 		}
 
 		t.appendMsg(llm.Message{Role: llm.RoleAssistant, Content: text, ReasoningContent: reasoning, ToolCalls: calls})
-		if stop := t.runCalls(ctx, calls); stop {
+		// Reads and searches are sized to the window.
+		if stop := t.runCalls(tools.WithLimits(ctx, t.a.toolLimits()), calls); stop {
 			return
 		}
 	}
@@ -481,13 +490,25 @@ func (t *turn) stream(ctx context.Context) (text, reasoning string, calls []llm.
 		if len(t.a.jobs.list()) > 0 {
 			defs = append(defs, jobDefinition())
 		}
+		if t.a.Lean() {
+			defs = t.a.leanDefs(defs)
+		}
 	}
 	outgoing := t.fitContext(ctx, defs)
-	if t.tailNote != "" {
-		// Dynamic instructions go last, after the cacheable prefix.
-		outgoing = append(outgoing, llm.Message{Role: llm.RoleSystem, Content: t.tailNote})
+	// Dynamic instructions go last, after the cacheable prefix.
+	note := t.tailNote
+	if !t.sub {
+		window, _ := t.a.budget.get()
+		if b := budgetNote(t.estimate(outgoing, defs), window, t.a.Lean()); b != "" {
+			note = strings.TrimSpace(note + "\n\n" + b)
+		}
+	}
+	if note != "" {
+		outgoing = append(outgoing, llm.Message{Role: llm.RoleSystem, Content: note})
 	}
 	rawEstimate := llm.EstimateHistoryTokens(outgoing) + defsTokens(defs)
+	_, factor0 := t.a.budget.get()
+	t.lastEstimate = int(float64(rawEstimate) * factor0)
 	var usage llm.Usage
 
 	type result struct {

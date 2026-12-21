@@ -42,7 +42,7 @@ func TestAutoCompactionSummarizesOldTurns(t *testing.T) {
 		t.Fatalf("summary request = %+v", p.requests[0])
 	}
 	// The real request: system, summary + ack, recent turns, new question.
-	main := p.requests[1]
+	main := withoutBudgetNote(p.requests[1])
 	if !strings.HasPrefix(main[1].Content, CompactedPrefix) || !strings.Contains(main[1].Content, "SUMMARY: user asked") || main[2].Role != llm.RoleAssistant {
 		t.Fatalf("compacted request starts with %+v", main[:3])
 	}
@@ -86,7 +86,8 @@ func TestCompactionFailureFallsBackToPruning(t *testing.T) {
 		t.Fatalf("msgs = %+v", msgs)
 	}
 	// Pruned to fit: far fewer messages than the 18 in the history.
-	if n := len(p.requests[1]); n >= 18 || p.requests[1][n-1].Content != "the new question" {
+	if req := withoutBudgetNote(p.requests[1]); len(req) >= 18 || req[len(req)-1].Content != "the new question" {
+		n := len(req)
 		t.Errorf("fallback request has %d messages", n)
 	}
 	warned := false
@@ -225,4 +226,12 @@ func TestLargeOutputStoredAndReadBack(t *testing.T) {
 	if r := msgs[5].Content; !strings.Contains(r, "no stored output") {
 		t.Errorf("unknown id = %q", r)
 	}
+}
+
+// withoutBudgetNote drops the trailing context-usage note from a request.
+func withoutBudgetNote(req []llm.Message) []llm.Message {
+	if n := len(req); n > 0 && req[n-1].Role == llm.RoleSystem && strings.HasPrefix(req[n-1].Content, budgetNotePrefix) {
+		return req[:n-1]
+	}
+	return req
 }

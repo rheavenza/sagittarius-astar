@@ -24,7 +24,7 @@ func lineCount(content string) int {
 
 // readOutline renders a file's definitions with their line ranges, after
 // note (or a default header).
-func readOutline(path string, data []byte, note string) (string, error) {
+func readOutline(path string, data []byte, note string, limit int) (string, error) {
 	lang, syms := repomap.Outline(path, data)
 	if lang == "" {
 		return "", fmt.Errorf("read_file: outline supports Go, Python, JS/TS, Rust and shell files, not %s; read a range with start_line/end_line or use search_regex", path)
@@ -36,14 +36,14 @@ func readOutline(path string, data []byte, note string) (string, error) {
 		note = fmt.Sprintf("(outline of %s: %d lines; ranges are start-end, doc comments included)", path, lineCount(string(data)))
 	}
 	out := note + "\n" + repomap.RenderOutline(syms)
-	if len(out) > maxReadBytes {
-		out = TruncateUTF8(out, maxReadBytes) + "\n… (outline truncated)"
+	if len(out) > limit {
+		out = TruncateUTF8(out, limit) + "\n… (outline truncated)"
 	}
 	return out, nil
 }
 
 // readSymbol returns the full text of the definitions symbol names.
-func readSymbol(path string, data []byte, symbol string) (string, error) {
+func readSymbol(path string, data []byte, symbol string, limit int) (string, error) {
 	lang, syms := repomap.Outline(path, data)
 	if lang == "" {
 		return "", fmt.Errorf("read_file: symbol reads support Go, Python, JS/TS, Rust and shell files, not %s; use search_regex to find the line, then start_line/end_line", path)
@@ -82,7 +82,7 @@ func readSymbol(path string, data []byte, symbol string) (string, error) {
 		if end < start {
 			end = start
 		}
-		parts = append(parts, numberedLines(path, string(data), start, end))
+		parts = append(parts, numberedLines(path, string(data), start, end, limit/len(found)))
 	}
 	return strings.Join(parts, "\n\n"), nil
 }

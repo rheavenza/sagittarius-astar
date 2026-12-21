@@ -419,22 +419,23 @@ func Execute(ctx context.Context, call llm.ToolCall) (result string, pw *Pending
 		}
 		startLine, hasStart := intArg(call.Args, "start_line")
 		endLine, hasEnd := intArg(call.Args, "end_line")
+		limit := limitsFrom(ctx).ReadBytes
 		if sym, _ := call.Args["symbol"].(string); strings.TrimSpace(sym) != "" {
-			out, err := readSymbol(path, data, sym)
+			out, err := readSymbol(path, data, sym, limit)
 			return out, nil, err
 		}
 		if outline, _ := call.Args["outline"].(bool); outline {
-			out, err := readOutline(path, data, "")
+			out, err := readOutline(path, data, "", limit)
 			return out, nil, err
 		}
-		if !hasStart && !hasEnd && len(data) > autoOutlineBytes {
+		if !hasStart && !hasEnd && len(data) > limit+autoOutlineSlack {
 			note := fmt.Sprintf("(%s is large: %d lines, %d KB. Its outline is shown instead of its text: read a definition with symbol, or a range with start_line/end_line.)",
 				path, lineCount(string(data)), len(data)/1024)
-			if out, err := readOutline(path, data, note); err == nil {
+			if out, err := readOutline(path, data, note, limit); err == nil {
 				return out, nil, nil
 			}
 		}
-		return numberedLines(path, string(data), startLine, endLine), nil, nil
+		return numberedLines(path, string(data), startLine, endLine, limit), nil, nil
 
 	// ── write_file ───────────────────────────────────────────────────────────
 	case "write_file":
@@ -766,14 +767,18 @@ var (
 // cut to its head and tail.
 const maxReadBytes = 15 * 1024
 
-// autoOutlineBytes: read_file without a range on a larger source file
-// returns the file's outline instead of its text.
-const autoOutlineBytes = 16 * 1024
+// autoOutlineSlack: read_file without a range on a source file larger than
+// the read limit plus this returns the file's outline instead of its text
+// (16 KB with the default limit).
+const autoOutlineSlack = 1024
 
 // numberedLines renders lines [start, end] (1-indexed, inclusive; 0 = open
 // ended) of content with "%6d\t" line-number prefixes, stopping at
-// maxReadBytes on a line boundary.
-func numberedLines(path, content string, start, end int) string {
+// limit bytes (maxReadBytes when 0) on a line boundary.
+func numberedLines(path, content string, start, end, limit int) string {
+	if limit <= 0 {
+		limit = maxReadBytes
+	}
 	lines := strings.Split(content, "\n")
 	if len(lines) > 1 && lines[len(lines)-1] == "" {
 		lines = lines[:len(lines)-1] // a trailing newline is not a line
@@ -806,7 +811,7 @@ func numberedLines(path, content string, start, end int) string {
 			line = TruncateUTF8(line, 2000) + "…(line truncated)"
 		}
 		entry := fmt.Sprintf("%6d\t%s\n", i, line)
-		if b.Len()+len(entry) > maxReadBytes {
+		if b.Len()+len(entry) > limit {
 			break
 		}
 		b.WriteString(entry)

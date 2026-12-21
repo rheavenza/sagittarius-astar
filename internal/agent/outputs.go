@@ -71,13 +71,14 @@ func (s *outputStore) empty() bool {
 // shrinkOutput stores a large result and returns the preview that goes into
 // the history; small results are returned unchanged.
 func (a *Agent) shrinkOutput(toolName, content string) string {
-	if len(content) <= largeOutputBytes || toolName == "read_output" || toolName == "explore" {
+	spill, preview, _ := a.outputLimits()
+	if len(content) <= spill || toolName == "read_output" || toolName == "explore" {
 		return content
 	}
 	id := a.outputs.put(content)
 	lines := strings.Count(content, "\n") + 1
-	head := tools.TruncateUTF8(content, outputPreviewBytes)
-	tail := content[len(content)-outputPreviewBytes:]
+	head := tools.TruncateUTF8(content, preview)
+	tail := content[len(content)-preview:]
 	for len(tail) > 0 && tail[0]&0xC0 == 0x80 {
 		tail = tail[1:]
 	}
@@ -111,6 +112,7 @@ func (a *Agent) readOutput(call llm.ToolCall) outcome {
 		return outcome{err: fmt.Errorf("read_output: no stored output %q (outputs are kept for this session only, and the oldest are evicted)", id)}
 	}
 	lines := strings.Split(content, "\n")
+	_, _, readMax := a.outputLimits()
 
 	if pat, _ := call.Args["pattern"].(string); pat != "" {
 		re, err := regexp.Compile(pat)
@@ -123,7 +125,7 @@ func (a *Agent) readOutput(call llm.ToolCall) outcome {
 			if !re.MatchString(l) {
 				continue
 			}
-			if n == 200 || b.Len() > readOutputMax {
+			if n == 200 || b.Len() > readMax {
 				b.WriteString("…(more matches; narrow the pattern)\n")
 				break
 			}
@@ -152,7 +154,7 @@ func (a *Agent) readOutput(call llm.ToolCall) outcome {
 	fmt.Fprintf(&b, "%s lines %d-%d of %d:\n", id, start, end, len(lines))
 	for i := start; i <= end; i++ {
 		line := fmt.Sprintf("%6d\t%s\n", i, lines[i-1])
-		if b.Len()+len(line) > readOutputMax {
+		if b.Len()+len(line) > readMax {
 			fmt.Fprintf(&b, "…(stopped at line %d: size limit; continue with start_line=%d)\n", i-1, i)
 			break
 		}
