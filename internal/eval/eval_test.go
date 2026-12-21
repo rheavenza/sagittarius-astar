@@ -13,7 +13,7 @@ const testDir = "../../eval/testdata"
 // solutions solve each task, to check that the tasks fail as given and
 // pass when done right.
 var solutions = map[string][]Patch{
-	"fix-rounding": {{File: "money.go", Old: "\treturn Money(v)\n}", New: "\treturn Money(v + 0.5)\n}"}},
+	"fix-rounding":    {{File: "money.go", Old: "\treturn Money(v)\n}", New: "\treturn Money(v + 0.5)\n}"}},
 	"fix-top-sellers": {{File: "report.go", Old: "return list[i].qty < list[j].qty", New: "return list[i].qty > list[j].qty"}},
 	"add-fixed-coupon": {
 		{File: "discount.go", Old: "// ParseCoupon turns", New: `// FixedOff takes a fixed amount off the order.
