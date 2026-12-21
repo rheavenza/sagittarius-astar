@@ -160,3 +160,37 @@ func BuildContextBlock(env Env, files []InstructionFile, extra ...string) string
 	}
 	return strings.Join(parts, "\n")
 }
+
+// FitInstructions trims instruction files to fit in maxBytes in total
+// (small context windows), keeping their order: each file gets an equal
+// share of what is left, and a cut file ends with a note saying where to
+// read the rest.
+func FitInstructions(files []InstructionFile, maxBytes int) []InstructionFile {
+	total := 0
+	for _, f := range files {
+		total += len(f.Content)
+	}
+	if total <= maxBytes || len(files) == 0 {
+		return files
+	}
+	out := make([]InstructionFile, len(files))
+	copy(out, files)
+	left := maxBytes
+	for i := range out {
+		share := left / (len(out) - i)
+		c := out[i].Content
+		if len(c) > share {
+			cut := max(share-160, 0)
+			for cut > 0 && !utf8.RuneStart(c[cut]) {
+				cut--
+			}
+			if j := strings.LastIndexByte(c[:cut], '\n'); j > cut/2 {
+				cut = j
+			}
+			c = c[:cut] + "\n…(cut to fit a small context window: read_file " + out[i].Path + " for the rest)"
+			out[i].Content = c
+		}
+		left -= len(c)
+	}
+	return out
+}

@@ -283,6 +283,8 @@ func setup() (_ *runtime, err error) {
 		return nil, fmt.Errorf("configuration error: %w\n\nRun 'aig --help' for usage", err)
 	}
 
+	lean := applyLean(cfg)
+
 	// ── Session Resolution ───────────────────────────────────────────────────
 	var activeSession *session.Session
 	if flagResume != "" {
@@ -314,6 +316,7 @@ func setup() (_ *runtime, err error) {
 			logger.L.Error("config reload failed for resumed session", "error", err)
 			return nil, fmt.Errorf("configuration error: %w", err)
 		}
+		lean = applyLean(cfg)
 	} else {
 		activeSession = &session.Session{
 			ID:        session.GenerateID(),
@@ -414,7 +417,7 @@ func setup() (_ *runtime, err error) {
 		Provider:       provider,
 		MCP:            mcpRegistry,
 		WorkspaceRoot:  cwd,
-		ContextBlock:   buildContextBlock(cwd, env, checksSection, overviewSection(cwd), repoMapSection()),
+		ContextBlock:   buildContextBlock(cwd, env, lean, checksSection, overviewSection(cwd), repoMapSection(lean)),
 		PostEditChecks: fc.PostEditChecks,
 		ProjectChecks:  projectChecks,
 	})
@@ -430,7 +433,8 @@ func setup() (_ *runtime, err error) {
 			logger.L.Warn("unknown permission_mode in config, using default", "value", pm)
 		}
 	}
-	ag.SetContextWindow(llm.ContextWindow(cfg.Model, fc.ContextWindows))
+	ag.SetContextWindow(lean.window)
+	ag.SetLeanMode(lean.mode)
 	if sp, label, _, err := config.SubagentClient(fc, string(cfg.Provider), cfg.Model); sp != nil || err != nil {
 		ag.SetSubagentProvider(sp, label, err)
 		if err != nil {
@@ -471,7 +475,7 @@ func resolveLocalPrompt() string {
 // .aig/instructions.md in cwd and the git root, plus the user's global
 // ~/.config/aig/AGENTS.md) and joins them with the environment and the
 // project checks section. Repo files need consent.
-func buildContextBlock(cwd string, env prompt.Env, sections ...string) string {
+func buildContextBlock(cwd string, env prompt.Env, lean leanProfile, sections ...string) string {
 
 	var files []prompt.InstructionFile
 	if g := prompt.GlobalInstructionFile(filepath.Dir(config.Path())); g != "" {
@@ -486,6 +490,9 @@ func buildContextBlock(cwd string, env prompt.Env, sections ...string) string {
 		if f, err := prompt.LoadInstructionFile(p, false); err == nil {
 			files = append(files, f)
 		}
+	}
+	if lean.on {
+		files = prompt.FitInstructions(files, lean.instructionBytes())
 	}
 	logger.L.Info("context block built", "git_root", env.GitRoot, "instruction_files", len(files))
 	return prompt.BuildContextBlock(env, files, sections...)
@@ -512,24 +519,28 @@ const repoMapStartupTimeout = 3 * time.Second
 // startRepoMap builds the system-prompt repository map in the background
 // (git repos only, so aig started in $HOME doesn't crawl it) and returns a
 // function that waits for the rendered section ("" if off, failed or slow).
-func startRepoMap() func() string {
+func startRepoMap() func(lean leanProfile) string {
 	budget := config.LoadFileConfig().RepoMapTokens
 	if budget < 0 {
-		return func() string { return "" }
+		return func(leanProfile) string { return "" }
 	}
 	if budget == 0 {
 		budget = 1024
 	}
 	cwd, err := os.Getwd()
 	if err != nil {
-		return func() string { return "" }
+		return func(leanProfile) string { return "" }
 	}
-	ch := make(chan string, 1)
+	type built struct {
+		root string
+		m    *repomap.Map
+	}
+	ch := make(chan built, 1)
 	start := time.Now()
 	go func() {
 		root := gitRoot(cwd)
 		if root == "" {
-			ch <- ""
+			ch <- built{}
 			return
 		}
 		ctx, cancel := context.WithTimeout(context.Background(), repoMapStartupTimeout)
@@ -537,20 +548,30 @@ func startRepoMap() func() string {
 		m, err := repomap.Build(ctx, root)
 		if err != nil {
 			logger.L.Warn("repo map skipped", "root", root, "error", err)
-			ch <- ""
+			ch <- built{}
 			return
 		}
 		files, syms := m.Stats()
 		logger.L.Info("repo map built", "root", root, "files", files, "symbols", syms, "took", time.Since(start))
-		ch <- prompt.RenderRepoMap(root, m.Render(repomap.Options{MaxTokens: budget}))
+		ch <- built{root, m}
 	}()
-	return func() string {
+	return func(lean leanProfile) string {
+		var b built
 		select {
-		case s := <-ch:
-			return s
+		case b = <-ch:
 		case <-time.After(repoMapStartupTimeout + time.Second):
+		}
+		if b.m == nil {
 			return ""
 		}
+		tokens := budget
+		if lean.on {
+			tokens = lean.repoMapTokens(budget)
+		}
+		if tokens <= 0 {
+			return ""
+		}
+		return prompt.RenderRepoMap(b.root, b.m.Render(repomap.Options{MaxTokens: tokens}))
 	}
 }
 

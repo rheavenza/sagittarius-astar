@@ -98,7 +98,7 @@ func (t *turn) execute(ctx context.Context, call llm.ToolCall) outcome {
 	}
 
 	if t.sub {
-		if risk != tools.RiskRead || call.Name == "explore" || call.Name == "todo_write" || call.Name == "job" {
+		if risk != tools.RiskRead || call.Name == "explore" || call.Name == "todo_write" || call.Name == "job" || call.Name == moreToolsName {
 			return deniedOutcome("Explore subagents may only use local read-only tools.")
 		}
 		if need, reason := tools.NeedsApproval(call, a.workspaceRoot); need {
@@ -117,6 +117,9 @@ func (t *turn) execute(ctx context.Context, call llm.ToolCall) outcome {
 	case "job":
 		t.emit(ToolStartEvent{Call: call, Auto: true})
 		return t.a.runJobTool(call)
+	case moreToolsName:
+		t.emit(ToolStartEvent{Call: call, Auto: true})
+		return t.a.runMoreTools(call)
 	}
 
 	switch risk {

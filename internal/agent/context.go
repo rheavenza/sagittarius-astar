@@ -56,6 +56,9 @@ type budget struct {
 	window   int     // model context window in tokens; 0 = unknown
 	factor   float64 // real tokens / estimated tokens, smoothed
 	override int     // Options.MaxContextTokens (tests, explicit config)
+	// learned is the window a provider's context-overflow error revealed
+	// (0 = none); it lowers window until the window is set to a new value.
+	learned int
 }
 
 func (b *budget) get() (window int, factor float64) {
@@ -67,6 +70,9 @@ func (b *budget) get() (window int, factor float64) {
 	}
 	if w <= 0 {
 		w = DefaultMaxContextTokens
+	}
+	if b.learned > 0 && b.learned < w {
+		w = b.learned
 	}
 	f := b.factor
 	if f <= 0 {
@@ -96,8 +102,50 @@ func (b *budget) calibrate(estimated, actual int) {
 func (a *Agent) SetContextWindow(tokens int) {
 	a.budget.mu.Lock()
 	defer a.budget.mu.Unlock()
+	if tokens != a.budget.window {
+		a.budget.learned = 0 // another model
+	}
 	a.budget.window = tokens
 }
+
+// recoverOverflow handles a request the provider refused as too long for
+// the context window: it lowers the window to the limit the error names
+// (or below the failed request's size), so the next request is pruned or
+// compacted to fit, and asks for one retry per turn. It reports whether to
+// retry.
+func (t *turn) recoverOverflow(err error) bool {
+	limit, ok := llm.ContextOverflow(err)
+	if !ok || t.overflowRetry || t.ownProvider {
+		return false
+	}
+	t.overflowRetry = true
+	window, _ := t.a.budget.get()
+	learned := limit
+	if learned <= 0 || learned >= window {
+		// No usable number: aim well below what failed.
+		learned = int(float64(min(t.lastEstimate, window)) * 0.8)
+	}
+	learned = max(learned, minLearnedWindow)
+	if learned >= window && limit <= 0 {
+		return false // nothing to shrink
+	}
+	t.a.budget.mu.Lock()
+	t.a.budget.learned = learned
+	t.a.budget.mu.Unlock()
+	t.compactFailed, t.compactWarned = false, false
+	how := fmt.Sprintf("the provider says its limit is %d tokens", limit)
+	if limit <= 0 {
+		how = "the provider refused it as too long"
+	}
+	logger.L.Warn("agent: context overflow, retrying with a smaller window", "window", window, "learned", learned, "error", err)
+	t.emit(NoticeEvent{Level: NoticeWarn, Text: fmt.Sprintf(
+		"The request didn't fit the context window (%s). Using a %s window from now on and retrying. Set context_windows in config.json to make it permanent.",
+		how, kTokens(learned))})
+	return true
+}
+
+// minLearnedWindow: an overflow never lowers the window below this.
+const minLearnedWindow = 2048
 
 // ContextWindow returns the effective context window in tokens.
 func (a *Agent) ContextWindow() int {
