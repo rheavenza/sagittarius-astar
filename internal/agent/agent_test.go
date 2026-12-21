@@ -2,6 +2,7 @@ package agent
 
 import (
 	"context"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -14,6 +15,7 @@ import (
 
 	"github.com/clitorhea/sagittarius-astar.git/internal/llm"
 	"github.com/clitorhea/sagittarius-astar.git/internal/tools"
+	openai "github.com/sashabaranov/go-openai"
 	"google.golang.org/genai"
 )
 
@@ -594,9 +596,10 @@ func TestAutoModeAsksBeforeFetchingPrivateAddresses(t *testing.T) {
 }
 
 func TestTransientProviderErrorIsRetried(t *testing.T) {
-	old := retryDelay
+	old, oldRate := retryDelay, rateLimitDelay
 	retryDelay = func(int) time.Duration { return time.Millisecond }
-	defer func() { retryDelay = old }()
+	rateLimitDelay = func(int) time.Duration { return time.Millisecond }
+	defer func() { retryDelay, rateLimitDelay = old, oldRate }()
 
 	p := &fakeProvider{replies: []reply{
 		{err: genai.APIError{Code: 429, Message: "quota"}},
@@ -654,6 +657,49 @@ func TestProviderErrorNotRetriedWhenPermanentOrAfterOutput(t *testing.T) {
 				t.Fatalf("requests = %d, want %d", len(p.requests), want)
 			}
 		})
+	}
+}
+
+func TestRateLimitIsRetriedLonger(t *testing.T) {
+	old, oldRate := retryDelay, rateLimitDelay
+	var rateWaits []int
+	retryDelay = func(int) time.Duration { t.Error("a 429 used the short retry schedule"); return time.Millisecond }
+	rateLimitDelay = func(n int) time.Duration { rateWaits = append(rateWaits, n); return time.Millisecond }
+	defer func() { retryDelay, rateLimitDelay = old, oldRate }()
+
+	// NIM's 429, as the OpenAI-compatible client wraps it.
+	nim429 := fmt.Errorf("nim: failed to create stream: %w", &openai.RequestError{HTTPStatusCode: 429, HTTPStatus: "429 Too Many Requests"})
+	var replies []reply
+	for range maxRateLimitRetries {
+		replies = append(replies, reply{err: nim429})
+	}
+	replies = append(replies, reply{tokens: []string{"ok"}})
+	p := &fakeProvider{replies: replies}
+	evs, _ := collect(t, New(Options{Provider: p}).Run(context.Background(), user("hi")), nil)
+	if d := done(t, evs); d.Err != nil {
+		t.Fatalf("turn should succeed after %d rate-limit retries: %v", maxRateLimitRetries, d.Err)
+	}
+	if len(rateWaits) != maxRateLimitRetries || rateWaits[0] != 0 || rateWaits[len(rateWaits)-1] != maxRateLimitRetries-1 {
+		t.Errorf("rate-limit waits = %v", rateWaits)
+	}
+
+	// One more 429 than that fails the turn.
+	replies = nil
+	for range maxRateLimitRetries + 1 {
+		replies = append(replies, reply{err: nim429})
+	}
+	p = &fakeProvider{replies: replies}
+	evs, _ = collect(t, New(Options{Provider: p}).Run(context.Background(), user("hi")), nil)
+	if d := done(t, evs); d.Err == nil || len(p.requests) != maxRateLimitRetries+1 {
+		t.Errorf("err = %v, requests = %d", d.Err, len(p.requests))
+	}
+}
+
+func TestRateLimitDelaySchedule(t *testing.T) {
+	for n, want := range []time.Duration{5 * time.Second, 10 * time.Second, 20 * time.Second, 40 * time.Second, time.Minute, time.Minute} {
+		if d := rateLimitDelay(n); d < want || d > want*5/4 {
+			t.Errorf("rateLimitDelay(%d) = %s, want %s + up to 25%%", n, d, want)
+		}
 	}
 }
 
