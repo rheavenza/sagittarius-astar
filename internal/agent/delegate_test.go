@@ -45,7 +45,7 @@ func TestDelegateWorkerEditsOnlyOwnedFiles(t *testing.T) {
 			{ID: "w2", Name: "write_file", Args: map[string]any{"path": other, "content": "package y\n"}},
 		}},
 		{tokens: []string{"done. A returns 2; other.go needs no change."}}, // worker report
-		{tokens: []string{"Verified."}},                                     // lead
+		{tokens: []string{"Verified."}},                                    // lead
 	}}
 	a := New(Options{Provider: p, WorkspaceRoot: dir})
 	a.SetLeadMode(true)
