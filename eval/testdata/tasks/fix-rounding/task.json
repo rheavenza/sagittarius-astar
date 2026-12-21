@@ -1,0 +1,10 @@
+{
+  "repo": "shop",
+  "kind": "bug fix",
+  "prompt": "go test ./... fails in this repository. Find the cause and fix it in the code; don't change the tests.",
+  "patches": [
+    {"file": "money.go", "old": "\treturn Money(v + 0.5)\n}", "new": "\treturn Money(v)\n}"}
+  ],
+  "check": [["go", "test", "./..."]],
+  "unchanged": ["shop_test.go"]
+}

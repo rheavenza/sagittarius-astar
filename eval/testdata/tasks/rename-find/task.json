@@ -1,0 +1,8 @@
+{
+  "repo": "shop",
+  "kind": "refactor across files",
+  "prompt": "Rename the method Catalog.Find to Catalog.Lookup everywhere it is defined, called or mentioned (code, comments and tests). Behaviour stays the same.",
+  "hidden": {"lookup_eval_test.go": "package shop\n\nimport \"testing\"\n\nfunc TestEvalLookup(t *testing.T) {\n\tp, err := testCatalog().Lookup(\"tea\")\n\tif err != nil || p.SKU != \"TEA\" {\n\t\tt.Fatalf(\"Lookup(tea) = %v, %v\", p, err)\n\t}\n}\n"},
+  "check": [["go", "vet", "./..."], ["go", "test", "./..."]],
+  "absent": ["\\.Find\\(", "\\) Find\\(", "\\bFind returns"]
+}

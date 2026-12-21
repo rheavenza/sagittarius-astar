@@ -1,0 +1,139 @@
+package eval
+
+import (
+	"context"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+)
+
+const testDir = "../../eval/testdata"
+
+// solutions solve each task, to check that the tasks fail as given and
+// pass when done right.
+var solutions = map[string][]Patch{
+	"fix-rounding": {{File: "money.go", Old: "\treturn Money(v)\n}", New: "\treturn Money(v + 0.5)\n}"}},
+	"fix-top-sellers": {{File: "report.go", Old: "return list[i].qty < list[j].qty", New: "return list[i].qty > list[j].qty"}},
+	"add-fixed-coupon": {
+		{File: "discount.go", Old: "// ParseCoupon turns", New: `// FixedOff takes a fixed amount off the order.
+type FixedOff struct {
+	Value Money
+}
+
+func (d FixedOff) Amount(_ []Line, remaining Money) Money {
+	if remaining <= 0 || d.Value <= 0 {
+		return 0
+	}
+	return min(d.Value, remaining)
+}
+
+func (d FixedOff) Describe() string { return d.Value.String() + " off" }
+
+// ParseCoupon turns`},
+		{File: "discount.go", Old: "\tcase kind == \"BOGO\"", New: `	case strings.HasPrefix(kind, "OFF"):
+		n, err := strconv.Atoi(strings.TrimPrefix(kind, "OFF"))
+		if err != nil || n <= 0 {
+			return nil, fmt.Errorf("bad coupon %q", code)
+		}
+		return FixedOff{Value: Dollars(int64(n), 0)}, nil
+	case kind == "BOGO"`},
+	},
+	"rename-find": {
+		{File: "catalog.go", Old: "// Find returns", New: "// Lookup returns"},
+		{File: "catalog.go", Old: ") Find(", New: ") Lookup("},
+		{File: "cart.go", Old: "p, err := c.catalog.Find(sku)\n\tif err != nil {\n\t\treturn fmt.Errorf(\"add", New: "p, err := c.catalog.Lookup(sku)\n\tif err != nil {\n\t\treturn fmt.Errorf(\"add"},
+		{File: "cart.go", Old: "p, err := c.catalog.Find(sku)", New: "p, err := c.catalog.Lookup(sku)"},
+		{File: "shop_test.go", Old: "c.Find(\"mug\")", New: "c.Lookup(\"mug\")"},
+		{File: "shop_test.go", Old: "c.Find(\"nope\")", New: "c.Lookup(\"nope\")"},
+	},
+}
+
+func TestTasksFailAsGivenAndPassWhenSolved(t *testing.T) {
+	if testing.Short() {
+		t.Skip("runs go test on each fixture")
+	}
+	tasks, err := LoadTasks(testDir, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(tasks) < 4 {
+		t.Fatalf("%d tasks", len(tasks))
+	}
+	for _, task := range tasks {
+		t.Run(task.Name, func(t *testing.T) {
+			sol, ok := solutions[task.Name]
+			if !ok {
+				t.Fatal("no solution in the test: add one")
+			}
+			work := filepath.Join(t.TempDir(), "repo")
+			if err := Prepare(task, testDir, work); err != nil {
+				t.Fatal(err)
+			}
+			if fail := Verify(context.Background(), task, testDir, work); fail == "" {
+				t.Fatal("passes without any change")
+			}
+
+			work = filepath.Join(t.TempDir(), "repo")
+			if err := Prepare(task, testDir, work); err != nil {
+				t.Fatal(err)
+			}
+			for _, p := range sol {
+				path := filepath.Join(work, p.File)
+				data, err := os.ReadFile(path)
+				if err != nil || !strings.Contains(string(data), p.Old) {
+					t.Fatalf("solution patch %q does not apply", p.Old)
+				}
+				os.WriteFile(path, []byte(strings.Replace(string(data), p.Old, p.New, 1)), 0o644)
+			}
+			if fail := Verify(context.Background(), task, testDir, work); fail != "" {
+				t.Fatalf("solution fails:\n%s", fail)
+			}
+		})
+	}
+}
+
+func TestLoadTasksFilter(t *testing.T) {
+	ts, err := LoadTasks(testDir, []string{"rename-find"})
+	if err != nil || len(ts) != 1 || ts[0].Name != "rename-find" {
+		t.Fatalf("got %v, %v", ts, err)
+	}
+	if _, err := LoadTasks(testDir, []string{"nope"}); err == nil {
+		t.Error("unknown task accepted")
+	}
+}
+
+func TestParseStream(t *testing.T) {
+	in := strings.Join([]string{
+		`{"type":"init","model":"m1"}`,
+		`{"type":"usage","input_tokens":3000,"context_window":8192}`,
+		`{"type":"notice","level":"info","text":"✂ Pruned 3 old tool outputs: ~5k → ~2k tokens of 8.2k"}`,
+		`{"type":"usage","input_tokens":9000,"subagent":true}`,
+		`{"type":"notice","level":"info","text":"📦 Context compacted: ~7k → ~2k tokens of 8.2k"}`,
+		`{"type":"notice","level":"warn","text":"The request didn't fit the context window (x)."}`,
+		`{"type":"usage","input_tokens":6000,"context_window":8192}`,
+		`not json`,
+		`{"type":"result","requests":3,"tool_calls":5,"usage":{"input_tokens":18000,"output_tokens":700,"estimated":true},"cost_usd":0.01}`,
+	}, "\n")
+	var r Result
+	if err := parseStream(strings.NewReader(in), &r); err != nil {
+		t.Fatal(err)
+	}
+	if r.Model != "m1" || r.PeakInput != 6000 || r.Prunes != 1 || r.Compactions != 1 || r.Overflows != 1 ||
+		r.Requests != 3 || r.ToolCalls != 5 || r.InputTokens != 18000 || !r.Estimated || r.CostUSD != 0.01 {
+		t.Fatalf("result = %+v", r)
+	}
+}
+
+func TestSummary(t *testing.T) {
+	s := Summary([]Result{
+		{Task: "a", Window: 8192, Passed: true, InputTokens: 10000, PeakInput: 6000, ToolCalls: 4, Seconds: 30},
+		{Task: "a", Window: 8192, InputTokens: 20000, PeakInput: 7000, ToolCalls: 8, Seconds: 50},
+		{Task: "b", Window: 8192, Passed: true, InputTokens: 3000, ToolCalls: 2, Seconds: 10},
+	})
+	for _, want := range []string{"| a | 8.2k | 1/2 | 15.0k | 7.0k | 6.0 |", "| **all** | 8.2k | 2/3 |"} {
+		if !strings.Contains(s, want) {
+			t.Errorf("summary lacks %q:\n%s", want, s)
+		}
+	}
+}

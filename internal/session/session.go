@@ -42,8 +42,12 @@ func (s *Session) HasContent() bool {
 	return false
 }
 
-// Dir returns the platform-appropriate directory for sessions.
+// Dir returns the platform-appropriate directory for sessions, or
+// $AIG_SESSION_DIR when set (evals keep their runs out of the history).
 func Dir() string {
+	if d := os.Getenv("AIG_SESSION_DIR"); d != "" {
+		return d
+	}
 	// Standard XDG compliance
 	home, err := os.UserHomeDir()
 	if err != nil {

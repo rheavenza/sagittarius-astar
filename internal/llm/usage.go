@@ -61,9 +61,17 @@ var contextWindows = map[string]int{
 	"mistralai/mistral": 32_768,
 }
 
+// ForcedContextWindow, when positive, is used for every model instead of
+// the table and overrides (aig --context-window: evals, testing a model
+// with less room than it has).
+var ForcedContextWindow int
+
 // ContextWindow returns the context window of model in tokens. overrides
 // (from config, keyed by exact model name) win over the built-in table.
 func ContextWindow(model string, overrides map[string]int) int {
+	if ForcedContextWindow > 0 {
+		return ForcedContextWindow
+	}
 	if n := overrides[model]; n > 0 {
 		return n
 	}
