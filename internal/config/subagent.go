@@ -6,6 +6,7 @@ import (
 	"strings"
 
 	"github.com/clitorhea/sagittarius-astar.git/internal/llm"
+	"github.com/clitorhea/sagittarius-astar.git/internal/secrets"
 )
 
 // SubagentKeyEnv overrides subagent.api_key.
@@ -31,6 +32,11 @@ type SubagentConfig struct {
 	// RPM overrides rate_limits for the subagent client: requests per
 	// minute on its key, 0 = the provider's rate_limits value.
 	RPM int `json:"rpm,omitempty"`
+	// WorkerKeys are extra API keys (plain or "keyring:<name>") for lead
+	// mode's coding workers, on the subagent's provider and model. Parallel
+	// workers spread over the subagent key and these, each under its own
+	// rate limit.
+	WorkerKeys []string `json:"worker_keys,omitempty"`
 }
 
 // SubagentSpec is the resolved client configuration for subagents.
@@ -43,6 +49,8 @@ type SubagentSpec struct {
 	// OwnKey is true when the key came from subagent.api_key or
 	// $AIG_SUBAGENT_API_KEY rather than the provider's usual key.
 	OwnKey bool
+	// WorkerKeys are the resolved subagent.worker_keys.
+	WorkerKeys []string
 }
 
 // Label is "provider:model", for notices and logs.
@@ -51,7 +59,7 @@ func (s SubagentSpec) Label() string { return string(s.Provider) + ":" + s.Model
 // Fingerprint identifies the exact client (rate limit included), so
 // callers rebuild it only when something changed.
 func (s SubagentSpec) Fingerprint(fc *FileConfig) string {
-	return strings.Join([]string{string(s.Provider), s.Model, s.BaseURL, s.APIKey, fmt.Sprint(s.rpm(fc))}, "|")
+	return strings.Join([]string{string(s.Provider), s.Model, s.BaseURL, s.APIKey, fmt.Sprint(s.rpm(fc)), strings.Join(s.WorkerKeys, ",")}, "|")
 }
 
 func (s SubagentSpec) rpm(fc *FileConfig) int {
@@ -69,6 +77,43 @@ func (s SubagentSpec) Build(fc *FileConfig) (llm.Provider, error) {
 		return nil, err
 	}
 	return llm.RateLimited(p, limiterFor(s.Provider, s.Endpoint, s.rpm(fc))), nil
+}
+
+// BuildWorkers constructs one client per worker key: the subagent's
+// provider, model and endpoint with that key, each rate limited on its own.
+func (s SubagentSpec) BuildWorkers(fc *FileConfig) ([]llm.Provider, error) {
+	var out []llm.Provider
+	for i, k := range s.WorkerKeys {
+		w := s
+		w.APIKey, w.OwnKey, w.WorkerKeys = k, true, nil
+		p, err := w.Build(fc)
+		if err != nil {
+			return nil, fmt.Errorf("subagent.worker_keys[%d]: %w", i, err)
+		}
+		out = append(out, p)
+	}
+	return out, nil
+}
+
+// resolveWorkerKeys reads subagent.worker_keys: plain keys or keychain
+// references.
+func resolveWorkerKeys(refs []string) ([]string, error) {
+	var out []string
+	for i, r := range refs {
+		r = strings.TrimSpace(r)
+		if r == "" {
+			continue
+		}
+		if name, ok := ParseKeyRef(r); ok {
+			v, err := secrets.Get(name)
+			if err != nil {
+				return nil, fmt.Errorf("subagent.worker_keys[%d] is %q but the keychain entry can't be read (%v): run `aig key set %s`", i, r, err, name)
+			}
+			r = v
+		}
+		out = append(out, r)
+	}
+	return out, nil
 }
 
 // ResolveSubagent returns the client subagents should use, given the
@@ -96,7 +141,10 @@ func ResolveSubagent(fc *FileConfig, sessionProvider, sessionModel string) (spec
 	sc.BaseURL = strings.TrimSpace(sc.BaseURL)
 	rpm := sc.RPM
 	sc.RPM = 0 // rpm alone doesn't need a client of its own
-	if sc == (SubagentConfig{}) && keyErr == nil {
+	workerKeys, workerErr := resolveWorkerKeys(sc.WorkerKeys)
+	sc.WorkerKeys = nil
+	if sc.Provider == "" && sc.Model == "" && sc.APIKey == "" && sc.BaseURL == "" &&
+		keyErr == nil && workerErr == nil && len(workerKeys) == 0 {
 		return SubagentSpec{}, false, nil
 	}
 	if fc == nil {
@@ -108,7 +156,7 @@ func ResolveSubagent(fc *FileConfig, sessionProvider, sessionModel string) (spec
 	if sc.Provider != "" {
 		prov = NormalizeProvider(sc.Provider)
 	}
-	spec = SubagentSpec{Provider: prov, Model: sc.Model, RPM: rpm}
+	spec = SubagentSpec{Provider: prov, Model: sc.Model, RPM: rpm, WorkerKeys: workerKeys}
 	if spec.Model == "" {
 		if prov == session && sessionModel != "" {
 			spec.Model = sessionModel
@@ -127,6 +175,9 @@ func ResolveSubagent(fc *FileConfig, sessionProvider, sessionModel string) (spec
 	}
 	if keyErr != nil {
 		return spec, true, fmt.Errorf("subagent: %w", keyErr)
+	}
+	if workerErr != nil {
+		return spec, true, workerErr
 	}
 
 	if sc.APIKey != "" {
@@ -164,17 +215,24 @@ func nimBaseURL(fc *FileConfig) (string, bool) {
 // SubagentClient resolves and builds the subagent client in one step, for
 // agent.SetSubagentProvider. p is nil (and fingerprint "") when nothing is
 // configured; err is a broken configuration.
-func SubagentClient(fc *FileConfig, sessionProvider, sessionModel string) (p llm.Provider, label, fingerprint string, err error) {
+//
+// workers are the clients on subagent.worker_keys (lead mode), for
+// agent.SetWorkerProviders.
+func SubagentClient(fc *FileConfig, sessionProvider, sessionModel string) (p llm.Provider, workers []llm.Provider, label, fingerprint string, err error) {
 	spec, ok, err := ResolveSubagent(fc, sessionProvider, sessionModel)
 	if !ok {
-		return nil, "", "", nil
+		return nil, nil, "", "", nil
 	}
 	if err != nil {
-		return nil, spec.Label(), "err|" + err.Error(), err
+		return nil, nil, spec.Label(), "err|" + err.Error(), err
 	}
 	p, err = spec.Build(fc)
 	if err != nil {
-		return nil, spec.Label(), "err|" + err.Error(), fmt.Errorf("subagent: %w", err)
+		return nil, nil, spec.Label(), "err|" + err.Error(), fmt.Errorf("subagent: %w", err)
 	}
-	return p, spec.Label(), spec.Fingerprint(fc), nil
+	workers, err = spec.BuildWorkers(fc)
+	if err != nil {
+		return nil, nil, spec.Label(), "err|" + err.Error(), err
+	}
+	return p, workers, spec.Label(), spec.Fingerprint(fc), nil
 }

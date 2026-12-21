@@ -105,3 +105,33 @@ func TestSubagentRPMOverride(t *testing.T) {
 		t.Fatal("rpm alone must not configure a subagent client")
 	}
 }
+
+func TestSubagentWorkerKeys(t *testing.T) {
+	isolateHome(t)
+	t.Setenv("NVIDIA_API_KEY", "")
+	t.Setenv("NIM_BASE_URL", "")
+	t.Setenv(SubagentKeyEnv, "")
+	t.Setenv("AIG_NO_KEYRING", "1")
+
+	// Worker keys alone are enough for a subagent spec on the session's
+	// provider, model and usual key.
+	fc := &FileConfig{NvidiaAPIKey: "main-key", Subagent: &SubagentConfig{WorkerKeys: []string{" w1 ", "", "w2"}}}
+	spec, ok, err := ResolveSubagent(fc, "nim", "m1")
+	if !ok || err != nil || spec.Model != "m1" || spec.APIKey != "main-key" || strings.Join(spec.WorkerKeys, ",") != "w1,w2" {
+		t.Fatalf("worker keys: %+v ok=%v err=%v", spec, ok, err)
+	}
+	ws, err := spec.BuildWorkers(fc)
+	if err != nil || len(ws) != 2 {
+		t.Fatalf("BuildWorkers = %d, %v", len(ws), err)
+	}
+	other, _, _ := ResolveSubagent(&FileConfig{NvidiaAPIKey: "main-key", Subagent: &SubagentConfig{WorkerKeys: []string{"w1"}}}, "nim", "m1")
+	if spec.Fingerprint(fc) == other.Fingerprint(fc) {
+		t.Error("fingerprint ignores worker keys")
+	}
+
+	// A keychain reference that can't be read is an error.
+	fc.Subagent.WorkerKeys = []string{"keyring:nope"}
+	if _, ok, err := ResolveSubagent(fc, "nim", "m1"); !ok || err == nil || !strings.Contains(err.Error(), "worker_keys[0]") {
+		t.Fatalf("bad ref: ok=%v err=%v", ok, err)
+	}
+}

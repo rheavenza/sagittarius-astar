@@ -74,6 +74,9 @@ func (m *Model) subagentStatus() string {
 		key = "their own key"
 	}
 	s := fmt.Sprintf("Subagents use %s with %s (%s).", spec.Label(), key, rate(spec.Provider, spec.BaseURL, spec.RPM))
+	if n := len(spec.WorkerKeys); n > 0 {
+		s += fmt.Sprintf(" Lead-mode workers also spread over %d worker key(s) of their own.", n)
+	}
 	if m.subagentOverride != "" {
 		s += " Model set by /subagent for this session; /subagent reset goes back to the config."
 	}

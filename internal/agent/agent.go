@@ -114,6 +114,12 @@ type Agent struct {
 	// workersAsk makes workers ask like the lead does, instead of
 	// running their own-file edits and their check without asking.
 	workersAsk atomic.Bool
+	// workerExtra are clients on worker keys of their own; workerBusy
+	// counts running workers per client (0 = the subagent client).
+	workerExtra []workerClient
+	workerBusy  []int
+	locks       fileLocks  // files held by running workers
+	askMu       sync.Mutex // one approval request at a time (parallel workers)
 
 	restricted atomic.Bool
 }

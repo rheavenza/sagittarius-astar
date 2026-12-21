@@ -6,7 +6,10 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/clitorhea/sagittarius-astar.git/internal/llm"
 )
@@ -268,5 +271,247 @@ func TestWorkerOwnEditsAndCheckRunWithoutAsking(t *testing.T) {
 	res := toolResults(p.requests[2])
 	if len(res) != 3 || !strings.Contains(res[1], "checked") {
 		t.Errorf("worker results = %q", res)
+	}
+}
+
+// scriptProvider answers each conversation from its own script, chosen by
+// the first user message (a worker's brief names its task; anything else is
+// the lead), so parallel workers get the right replies in any order.
+type scriptProvider struct {
+	mu      sync.Mutex
+	scripts map[string][]reply // task marker → replies; "" = lead
+	hooks   map[string]func()  // run before a script's first reply
+	used    map[string]int
+	reqs    int
+}
+
+func (s *scriptProvider) StreamChat(ctx context.Context, msgs []llm.Message, defs []llm.Tool, ch chan<- string) ([]llm.ToolCall, string, error) {
+	defer close(ch)
+	key := ""
+	for _, m := range msgs {
+		if m.Role == llm.RoleUser {
+			for k := range s.scripts {
+				if k != "" && strings.Contains(m.Content, "# Task\n"+k) {
+					key = k
+				}
+			}
+			break
+		}
+	}
+	s.mu.Lock()
+	s.reqs++
+	if s.used == nil {
+		s.used = map[string]int{}
+	}
+	n := s.used[key]
+	s.used[key]++
+	hook := s.hooks[key]
+	script := s.scripts[key]
+	s.mu.Unlock()
+	if n == 0 && hook != nil {
+		hook()
+	}
+	if n >= len(script) {
+		return nil, "", nil
+	}
+	r := script[n]
+	for _, tok := range r.tokens {
+		ch <- tok
+	}
+	return r.calls, "", r.err
+}
+
+func delegateTo(id, task, file string) llm.ToolCall {
+	return llm.ToolCall{ID: id, Name: "delegate", Args: map[string]any{"task": task, "files": []any{file}}}
+}
+
+func TestParallelWorkersRunConcurrently(t *testing.T) {
+	dir := t.TempDir()
+	// Each worker's first request waits until the other has started: only
+	// concurrent workers get past it.
+	var started sync.WaitGroup
+	started.Add(2)
+	barrier := func() {
+		started.Done()
+		ok := make(chan struct{})
+		go func() { started.Wait(); close(ok) }()
+		select {
+		case <-ok:
+		case <-time.After(3 * time.Second):
+			t.Error("workers did not run in parallel")
+		}
+	}
+	write := func(id, name string) reply {
+		return reply{calls: []llm.ToolCall{{ID: id, Name: "write_file", Args: map[string]any{"path": filepath.Join(dir, name), "content": name}}}}
+	}
+	p := &scriptProvider{
+		scripts: map[string][]reply{
+			"":      {{calls: []llm.ToolCall{delegateTo("d1", "taskA", "a.go"), delegateTo("d2", "taskB", "b.go")}}, {tokens: []string{"both done"}}},
+			"taskA": {write("wa", "a.go"), {tokens: []string{"A done"}}},
+			"taskB": {write("wb", "b.go"), {tokens: []string{"B done"}}},
+		},
+		hooks: map[string]func(){"taskA": barrier, "taskB": barrier},
+	}
+	a := New(Options{Provider: p, WorkspaceRoot: dir})
+	a.SetLeadMode(true)
+	evs, msgs := collect(t, a.Run(context.Background(), user("go")), nil)
+	if d := done(t, evs); d.Err != nil {
+		t.Fatal(d.Err)
+	}
+	assertAllCallsAnswered(t, msgs)
+	res := toolResults(msgs)
+	if len(res) != 2 || !strings.Contains(res[0], "A done") || !strings.Contains(res[1], "B done") {
+		t.Fatalf("results (in call order) = %q", res)
+	}
+	var notes []string
+	for _, ev := range evs {
+		if n, ok := ev.(NoticeEvent); ok {
+			notes = append(notes, n.Text)
+		}
+	}
+	for _, want := range []string{"worker 1: write_file", "worker 2: write_file"} {
+		if !slices.ContainsFunc(notes, func(s string) bool { return strings.Contains(s, want) }) {
+			t.Errorf("no notice %q in %q", want, notes)
+		}
+	}
+}
+
+func TestWorkersOnSameFileTakeTurns(t *testing.T) {
+	dir := t.TempDir()
+	f := filepath.Join(dir, "a.go")
+	os.WriteFile(f, []byte("x\n"), 0o644)
+	var active, peak atomic.Int32
+	enter := func() {
+		n := active.Add(1)
+		for {
+			p := peak.Load()
+			if n <= p || peak.CompareAndSwap(p, n) {
+				break
+			}
+		}
+		time.Sleep(50 * time.Millisecond)
+		active.Add(-1)
+	}
+	p := &scriptProvider{
+		scripts: map[string][]reply{
+			"":      {{calls: []llm.ToolCall{delegateTo("d1", "taskA", "a.go"), delegateTo("d2", "taskB", "a.go")}}, {tokens: []string{"ok"}}},
+			"taskA": {{tokens: []string{"A done"}}},
+			"taskB": {{tokens: []string{"B done"}}},
+		},
+		hooks: map[string]func(){"taskA": enter, "taskB": enter},
+	}
+	a := New(Options{Provider: p, WorkspaceRoot: dir})
+	a.SetLeadMode(true)
+	evs, _ := collect(t, a.Run(context.Background(), user("go")), nil)
+	done(t, evs)
+	if peak.Load() != 1 {
+		t.Errorf("workers on the same file overlapped (peak %d)", peak.Load())
+	}
+	waited := false
+	for _, ev := range evs {
+		if n, ok := ev.(NoticeEvent); ok && strings.Contains(n.Text, "waiting for worker") && strings.Contains(n.Text, "a.go") {
+			waited = true
+		}
+	}
+	if !waited {
+		t.Error("no waiting notice")
+	}
+}
+
+func TestParallelWorkersAskOneAtATime(t *testing.T) {
+	dir := t.TempDir()
+	write := func(id, name string) reply {
+		return reply{calls: []llm.ToolCall{{ID: id, Name: "write_file", Args: map[string]any{"path": filepath.Join(dir, name), "content": name}}}}
+	}
+	p := &scriptProvider{scripts: map[string][]reply{
+		"":      {{calls: []llm.ToolCall{delegateTo("d1", "taskA", "a.go"), delegateTo("d2", "taskB", "b.go")}}, {tokens: []string{"ok"}}},
+		"taskA": {write("wa", "a.go"), {tokens: []string{"A"}}},
+		"taskB": {write("wb", "b.go"), {tokens: []string{"B"}}},
+	}}
+	a := New(Options{Provider: p, WorkspaceRoot: dir})
+	a.SetLeadMode(true)
+	a.SetWorkersAsk(true)
+	var pending atomic.Int32
+	var titles []string
+	evs, _ := collect(t, a.Run(context.Background(), user("go")), func(r *ApprovalRequest) {
+		if pending.Add(1) > 1 {
+			t.Error("two approval requests at once")
+		}
+		titles = append(titles, r.Title)
+		go func() {
+			time.Sleep(30 * time.Millisecond)
+			pending.Add(-1)
+			r.Approve("")
+		}()
+	})
+	done(t, evs)
+	if len(titles) != 2 {
+		t.Fatalf("approvals = %q", titles)
+	}
+	slices.Sort(titles)
+	if !strings.HasPrefix(titles[0], "worker 1 · ") || !strings.HasPrefix(titles[1], "worker 2 · ") {
+		t.Errorf("titles = %q", titles)
+	}
+}
+
+func TestWorkersSpreadOverWorkerKeys(t *testing.T) {
+	dir := t.TempDir()
+	lead := &scriptProvider{scripts: map[string][]reply{
+		"": {{calls: []llm.ToolCall{delegateTo("d1", "taskA", "a.go"), delegateTo("d2", "taskB", "b.go")}}, {tokens: []string{"ok"}}},
+	}}
+	var started sync.WaitGroup
+	started.Add(2)
+	hold := func() { started.Done(); started.Wait() } // both busy at once
+	mk := func() *scriptProvider {
+		return &scriptProvider{
+			scripts: map[string][]reply{"taskA": {{tokens: []string{"A"}}}, "taskB": {{tokens: []string{"B"}}}},
+			hooks:   map[string]func(){"taskA": hold, "taskB": hold},
+		}
+	}
+	sub, extra := mk(), mk()
+	a := New(Options{Provider: lead, WorkspaceRoot: dir})
+	a.SetLeadMode(true)
+	a.SetSubagentProvider(sub, "nim:m", nil)
+	a.SetWorkerProviders([]llm.Provider{extra}, "nim:m")
+	evs, _ := collect(t, a.Run(context.Background(), user("go")), nil)
+	done(t, evs)
+	if sub.reqs != 1 || extra.reqs != 1 {
+		t.Errorf("requests: subagent key %d, worker key %d; want one worker on each", sub.reqs, extra.reqs)
+	}
+}
+
+func TestFileLocks(t *testing.T) {
+	var l fileLocks
+	ctx := context.Background()
+	if err := l.acquire(ctx, []string{"a", "b"}, "w1", nil); err != nil {
+		t.Fatal(err)
+	}
+	if err := l.acquire(ctx, []string{"c"}, "w2", nil); err != nil {
+		t.Fatal("disjoint files must not wait")
+	}
+	got := make(chan string, 1)
+	go func() {
+		owner := ""
+		l.acquire(ctx, []string{"b", "d"}, "w3", func(o, _ string) { owner = o })
+		got <- owner
+	}()
+	select {
+	case <-got:
+		t.Fatal("acquired a held file")
+	case <-time.After(30 * time.Millisecond):
+	}
+	l.release([]string{"a", "b"})
+	select {
+	case o := <-got:
+		if o != "w1" {
+			t.Errorf("waited for %q", o)
+		}
+	case <-time.After(time.Second):
+		t.Fatal("not woken by release")
+	}
+	cctx, cancel := context.WithCancel(ctx)
+	cancel()
+	if err := l.acquire(cctx, []string{"d"}, "w4", nil); err == nil {
+		t.Error("cancelled acquire of a held file succeeded")
 	}
 }
