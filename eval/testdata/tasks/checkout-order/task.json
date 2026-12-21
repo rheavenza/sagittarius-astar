@@ -1,0 +1,21 @@
+{
+  "repo": "shop",
+  "kind": "feature across files",
+  "timeout_sec": 900,
+  "prompt": "Add checkout to the shop package, in a new file order.go:\n- type Order struct { Lines []Line; Subtotal, Discount, Tax, Total Money; Region string }\n- func Checkout(c *Cart, inv *Inventory, region string) (Order, error): fails on an empty cart, reserves the whole cart in inv (all or nothing) and fills the order from the cart (Discount is the cart's DiscountTotal). If anything fails after the reservation (for example an unknown tax region), release what it reserved and return the error, leaving inv unchanged.\n- func (o Order) Complete(inv *Inventory) error: commits the order's reserved units, so they leave stock.\n- func (o Order) Cancel(inv *Inventory): releases the order's reserved units.\nAdd Inventory.ReleaseCart(lines []Line) in inventory.go and use it from Checkout and Cancel, and make ReserveCart use it for its own rollback. Add tests.",
+  "hidden": {
+    "order_eval_test.go": "package shop\n\nimport \"testing\"\n\nfunc TestEvalCheckout(t *testing.T) {\n\tinv := NewInventory()\n\tinv.Restock(\"MUG\", 5)\n\tinv.Restock(\"TEA\", 5)\n\tc := NewCart(testCatalog())\n\tmust(t, c.AddItem(\"MUG\", 2))\n\tmust(t, c.AddItem(\"TEA\", 1))\n\tc.ApplyDiscount(PercentOff{Percent: 10})\n\n\tif _, err := Checkout(c, inv, \"ZZ\"); err == nil {\n\t\tt.Fatal(\"unknown region accepted\")\n\t}\n\tif inv.Available(\"MUG\") != 5 || inv.Available(\"TEA\") != 5 {\n\t\tt.Fatal(\"failed checkout kept a reservation\")\n\t}\n\to, err := Checkout(c, inv, \"CA\")\n\tif err != nil {\n\t\tt.Fatal(err)\n\t}\n\ttotal, _ := c.Total(\"CA\")\n\ttax, _ := c.Tax(\"CA\")\n\tif o.Subtotal != c.Subtotal() || o.Discount != c.DiscountTotal() || o.Tax != tax || o.Total != total || o.Region != \"CA\" || len(o.Lines) != 2 {\n\t\tt.Fatalf(\"order = %+v\", o)\n\t}\n\tif inv.Available(\"MUG\") != 3 {\n\t\tt.Fatalf(\"not reserved: %d mugs free\", inv.Available(\"MUG\"))\n\t}\n\to.Cancel(inv)\n\tif inv.Available(\"MUG\") != 5 {\n\t\tt.Fatal(\"Cancel did not release\")\n\t}\n\to, err = Checkout(c, inv, \"CA\")\n\tif err != nil {\n\t\tt.Fatal(err)\n\t}\n\tif err := o.Complete(inv); err != nil {\n\t\tt.Fatal(err)\n\t}\n\tinv.Release(\"MUG\", 10)\n\tif inv.Available(\"MUG\") != 3 || inv.Available(\"TEA\") != 4 {\n\t\tt.Fatalf(\"Complete: %d mugs, %d teas\", inv.Available(\"MUG\"), inv.Available(\"TEA\"))\n\t}\n\tif _, err := Checkout(NewCart(testCatalog()), inv, \"CA\"); err == nil {\n\t\tt.Error(\"empty cart accepted\")\n\t}\n\tinv2 := NewInventory()\n\tinv2.Restock(\"MUG\", 1)\n\tif _, err := Checkout(c, inv2, \"CA\"); err == nil || inv2.Available(\"MUG\") != 1 {\n\t\tt.Error(\"out of stock: reservation kept or no error\")\n\t}\n\tinv3 := NewInventory()\n\tinv3.Restock(\"MUG\", 2)\n\tinv3.Restock(\"TEA\", 2)\n\tmust(t, inv3.Reserve(\"MUG\", 2))\n\tinv3.ReleaseCart([]Line{{Product: Product{SKU: \"MUG\"}, Qty: 2}})\n\tif inv3.Available(\"MUG\") != 2 {\n\t\tt.Error(\"ReleaseCart did not release\")\n\t}\n}\n"
+  },
+  "check": [
+    [
+      "go",
+      "vet",
+      "./..."
+    ],
+    [
+      "go",
+      "test",
+      "./..."
+    ]
+  ]
+}

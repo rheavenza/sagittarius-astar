@@ -1,0 +1,21 @@
+{
+  "repo": "shop",
+  "kind": "feature across files",
+  "timeout_sec": 900,
+  "prompt": "Some products may only be bought in limited numbers. Add a field MaxPerOrder int to Product (0 means no limit) and an exported error ErrQtyLimit in catalog.go. Cart.AddItem must refuse to take a line's quantity over its product's limit, returning an error that wraps ErrQtyLimit and leaving the cart unchanged. Inventory.ReserveCart must also refuse a cart with a line over its product's limit (an error wrapping ErrQtyLimit) before reserving anything. Receipt prints \"(max N per order)\" after the name of a limited product's line, e.g. \"2 x Coffee mug (max 3 per order)\". Add tests.",
+  "hidden": {
+    "limit_eval_test.go": "package shop\n\nimport (\n\t\"errors\"\n\t\"strings\"\n\t\"testing\"\n)\n\nfunc TestEvalQtyLimit(t *testing.T) {\n\tcat := testCatalog()\n\tmug, _ := cat.Find(\"MUG\")\n\tmug.MaxPerOrder = 3\n\tcat.Add(mug)\n\tc := NewCart(cat)\n\tmust(t, c.AddItem(\"MUG\", 2))\n\tif err := c.AddItem(\"MUG\", 2); !errors.Is(err, ErrQtyLimit) {\n\t\tt.Fatalf(\"over the limit: %v\", err)\n\t}\n\tif l := c.Lines(); len(l) != 1 || l[0].Qty != 2 {\n\t\tt.Fatalf(\"cart changed: %+v\", l)\n\t}\n\tmust(t, c.AddItem(\"MUG\", 1))\n\tmust(t, c.AddItem(\"TEA\", 50))\n\tr, err := Receipt(c, \"CA001\")\n\tif err != nil || !strings.Contains(r, \"3 x Coffee mug (max 3 per order)\") || strings.Contains(r, \"Green tea (max\") {\n\t\tt.Errorf(\"receipt:\\n%s (%v)\", r, err)\n\t}\n\n\t// A line added before the limit was set is refused at reservation.\n\tcat2 := testCatalog()\n\tc2 := NewCart(cat2)\n\tmust(t, c2.AddItem(\"TEA\", 1))\n\tmust(t, c2.AddItem(\"MUG\", 5))\n\tc2.lines[\"MUG\"].Product.MaxPerOrder = 2\n\tinv := NewInventory()\n\tinv.Restock(\"MUG\", 10)\n\tinv.Restock(\"TEA\", 10)\n\tif err := inv.ReserveCart(c2); !errors.Is(err, ErrQtyLimit) {\n\t\tt.Fatalf(\"ReserveCart over the limit: %v\", err)\n\t}\n\tif inv.Available(\"TEA\") != 10 || inv.Available(\"MUG\") != 10 {\n\t\tt.Error(\"ReserveCart reserved something\")\n\t}\n}\n"
+  },
+  "check": [
+    [
+      "go",
+      "vet",
+      "./..."
+    ],
+    [
+      "go",
+      "test",
+      "./..."
+    ]
+  ]
+}

@@ -75,6 +75,11 @@ with a 19 KB `report.go` that won't fit a small window whole).
 | `fix-top-sellers` | fix a bug inside a large file (outline and symbol reads) |
 | `add-fixed-coupon` | add a feature in the style of existing code; checked by a hidden test |
 | `rename-find` | rename a method across files and tests |
+| `checkout-order` | a new feature over several files: checkout with stock reservation and rollback, a new `Inventory` method used in three places |
+| `qty-limit` | one rule enforced in four files (catalog, cart, inventory, receipt) |
+| `basis-points` | replace a float method with an integer one and update every caller and test; checked for leftovers |
+
+The last three are the multi-file tasks where splitting the work (lead mode) has room to help.
 
 A `task.json` has:
 

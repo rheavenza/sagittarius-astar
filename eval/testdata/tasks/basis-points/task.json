@@ -1,0 +1,26 @@
+{
+  "repo": "shop",
+  "kind": "refactor across files",
+  "timeout_sec": 900,
+  "prompt": "Money.Percent uses float64, which can round wrongly. Replace it with func (m Money) BasisPoints(bp int64) Money, which returns bp/10000 of m rounded half away from zero, using integer arithmetic only (no float64 inside it). Remove Percent and roundCents and update every caller: the discounts and ApplyTax keep their float64 percent fields and arguments, and convert a percent to basis points by rounding p*100 to the nearest whole number. Update the tests. Behaviour of discounts and tax must stay the same.",
+  "hidden": {
+    "bp_eval_test.go": "package shop\n\nimport \"testing\"\n\nfunc TestEvalBasisPoints(t *testing.T) {\n\tfor _, c := range []struct {\n\t\tm    Money\n\t\tbp   int64\n\t\twant Money\n\t}{{1999, 1000, 200}, {1000, 725, 73}, {5, 5000, 3}, {-5, 5000, -3}, {-1999, 1000, -200}, {123456, 0, 0}, {1, 10000, 1}, {7, 625, 0}} {\n\t\tif got := c.m.BasisPoints(c.bp); got != c.want {\n\t\t\tt.Errorf(\"%d.BasisPoints(%d) = %d, want %d\", c.m, c.bp, got, c.want)\n\t\t}\n\t}\n\tif ApplyTax(Dollars(10, 0), 7.25) != 73 || ApplyTax(Dollars(19, 99), 6.25) != 125 {\n\t\tt.Error(\"ApplyTax changed\")\n\t}\n\tif (PercentOff{Percent: 12.5}).Amount(nil, 1000) != 125 {\n\t\tt.Error(\"PercentOff changed\")\n\t}\n}\n"
+  },
+  "check": [
+    [
+      "go",
+      "vet",
+      "./..."
+    ],
+    [
+      "go",
+      "test",
+      "./..."
+    ]
+  ],
+  "absent": [
+    "\\.Percent\\(",
+    "func \\(m Money\\) Percent",
+    "roundCents"
+  ]
+}

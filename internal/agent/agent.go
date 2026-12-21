@@ -38,7 +38,20 @@ const (
 	// error (rate limit, 5xx, dropped connection) is retried before
 	// anything was streamed.
 	maxStreamRetries = 3
+	// maxRateLimitRetries is how often a request refused with HTTP 429 is
+	// retried. Hosted NIM counts its limit over a minute and may count it
+	// per account, so its budget can be spent by others (parallel workers,
+	// another program): waiting it out beats failing the turn.
+	maxRateLimitRetries = 6
 )
+
+// rateLimitDelay is the wait before retry attempt+1 after a 429: 5 s,
+// 10 s, 20 s, 40 s, then 60 s, plus up to 25 % jitter (about 3 minutes in
+// all, so a whole rate window passes). A variable so tests can shorten it.
+var rateLimitDelay = func(attempt int) time.Duration {
+	d := min(5*time.Second<<attempt, time.Minute)
+	return d + time.Duration(rand.Int64N(int64(d/4)))
+}
 
 // retryDelay is the wait before retry attempt+1: 2 s, 4 s, 8 s, plus up to
 // 25 % jitter so parallel clients don't retry in lockstep. A variable so
@@ -571,16 +584,20 @@ func (t *turn) stream(ctx context.Context) (text, reasoning string, calls []llm.
 		res = <-done
 		// Retry only while nothing has been shown or acted on, so a retry
 		// can't duplicate output or tool calls.
+		limit, delay := maxStreamRetries, retryDelay
+		if llm.HTTPStatus(res.err) == 429 {
+			limit, delay = maxRateLimitRetries, rateLimitDelay
+		}
 		if res.err == nil || received || len(res.calls) > 0 || ctx.Err() != nil ||
-			attempt >= maxStreamRetries || !llm.IsRetryable(res.err) {
+			attempt >= limit || !llm.IsRetryable(res.err) {
 			break
 		}
-		delay := retryDelay(attempt)
-		logger.L.Warn("agent: transient provider error, retrying", "attempt", attempt+1, "delay", delay, "error", res.err)
+		wait := delay(attempt)
+		logger.L.Warn("agent: transient provider error, retrying", "attempt", attempt+1, "delay", wait, "error", res.err)
 		t.emit(NoticeEvent{Level: NoticeWarn, Text: fmt.Sprintf(
-			"Provider error (%s); retrying in %s (%d/%d)…", shortError(res.err), delay.Round(100*time.Millisecond), attempt+1, maxStreamRetries)})
+			"Provider error (%s); retrying in %s (%d/%d)…", shortError(res.err), wait.Round(100*time.Millisecond), attempt+1, limit)})
 		select {
-		case <-time.After(delay):
+		case <-time.After(wait):
 		case <-ctx.Done():
 			return "", "", nil, ctx.Err()
 		}

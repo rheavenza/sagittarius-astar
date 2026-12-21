@@ -39,6 +39,107 @@ func (d FixedOff) Describe() string { return d.Value.String() + " off" }
 		return FixedOff{Value: Dollars(int64(n), 0)}, nil
 	case kind == "BOGO"`},
 	},
+	"checkout-order": {
+		{File: "inventory.go", Old: `	var done []Line
+	for _, l := range c.Lines() {
+		if err := inv.Reserve(l.Product.SKU, l.Qty); err != nil {
+			for _, d := range done {
+				inv.Release(d.Product.SKU, d.Qty)
+			}
+			return err
+		}
+		done = append(done, l)
+	}
+	return nil
+}`, New: `	var done []Line
+	for _, l := range c.Lines() {
+		if err := inv.Reserve(l.Product.SKU, l.Qty); err != nil {
+			inv.ReleaseCart(done)
+			return err
+		}
+		done = append(done, l)
+	}
+	return nil
+}
+
+// ReleaseCart releases the reserved units of lines.
+func (inv *Inventory) ReleaseCart(lines []Line) {
+	for _, l := range lines {
+		inv.Release(l.Product.SKU, l.Qty)
+	}
+}
+
+// Order is a checked-out cart.
+type Order struct {
+	Lines                           []Line
+	Subtotal, Discount, Tax, Total Money
+	Region                          string
+}
+
+// Checkout reserves the cart in inv and returns its order.
+func Checkout(c *Cart, inv *Inventory, region string) (Order, error) {
+	lines := c.Lines()
+	if len(lines) == 0 {
+		return Order{}, fmt.Errorf("empty cart")
+	}
+	if err := inv.ReserveCart(c); err != nil {
+		return Order{}, err
+	}
+	tax, err := c.Tax(region)
+	if err != nil {
+		inv.ReleaseCart(lines)
+		return Order{}, err
+	}
+	total, _ := c.Total(region)
+	return Order{Lines: lines, Subtotal: c.Subtotal(), Discount: c.DiscountTotal(), Tax: tax, Total: total, Region: region}, nil
+}
+
+// Complete commits the order's units.
+func (o Order) Complete(inv *Inventory) error {
+	for _, l := range o.Lines {
+		if err := inv.Commit(l.Product.SKU, l.Qty); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// Cancel releases the order's units.
+func (o Order) Cancel(inv *Inventory) { inv.ReleaseCart(o.Lines) }`},
+	},
+	"qty-limit": {
+		{File: "catalog.go", Old: "\tTaxable bool\n}", New: "\tTaxable bool\n\t// MaxPerOrder caps the quantity per order (0 = no limit).\n\tMaxPerOrder int\n}\n\n// ErrQtyLimit is returned for a quantity over a product's limit.\nvar ErrQtyLimit = errors.New(\"over the limit per order\")"},
+		{File: "cart.go", Old: "\tif l, ok := c.lines[p.SKU]; ok {\n\t\tl.Qty += qty", New: "\thave := 0\n\tif l, ok := c.lines[p.SKU]; ok {\n\t\thave = l.Qty\n\t}\n\tif p.MaxPerOrder > 0 && have+qty > p.MaxPerOrder {\n\t\treturn fmt.Errorf(\"add %s: %w\", sku, ErrQtyLimit)\n\t}\n\tif l, ok := c.lines[p.SKU]; ok {\n\t\tl.Qty += qty"},
+		{File: "inventory.go", Old: "\tvar done []Line\n", New: "\tfor _, l := range c.Lines() {\n\t\tif l.Product.MaxPerOrder > 0 && l.Qty > l.Product.MaxPerOrder {\n\t\t\treturn fmt.Errorf(\"%s: %w\", l.Product.SKU, ErrQtyLimit)\n\t\t}\n\t}\n\tvar done []Line\n"},
+		{File: "report.go", Old: "b.WriteString(receiptLine(fmt.Sprintf(\"%d x %s\", l.Qty, l.Product.Name), l.Total()))", New: "name := l.Product.Name\n\t\tif l.Product.MaxPerOrder > 0 {\n\t\t\tname += fmt.Sprintf(\" (max %d per order)\", l.Product.MaxPerOrder)\n\t\t}\n\t\tb.WriteString(receiptLine(fmt.Sprintf(\"%d x %s\", l.Qty, name), l.Total()))"},
+	},
+	"basis-points": {
+		{File: "money.go", Old: `// Percent returns p percent of m, rounded half away from zero.
+func (m Money) Percent(p float64) Money { return roundCents(float64(m) * p / 100) }
+
+// roundCents rounds a fractional cent amount half away from zero.
+func roundCents(v float64) Money {
+	if v < 0 {
+		return -Money(-v + 0.5)
+	}
+	return Money(v + 0.5)
+}`, New: `// BasisPoints returns bp/10000 of m, rounded half away from zero.
+func (m Money) BasisPoints(bp int64) Money {
+	n := int64(m) * bp
+	if n < 0 {
+		return -Money((-n + 5000) / 10000)
+	}
+	return Money((n + 5000) / 10000)
+}
+
+// percentBP converts a percent to basis points.
+func percentBP(p float64) int64 { return int64(math.Round(p * 100)) }`},
+		{File: "money.go", Old: "import (\n\t\"fmt\"", New: "import (\n\t\"fmt\"\n\t\"math\""},
+		{File: "discount.go", Old: "return remaining.Percent(min(d.Percent, 100))", New: "return remaining.BasisPoints(percentBP(min(d.Percent, 100)))"},
+		{File: "discount.go", Old: "return min(base.Percent(min(d.Percent, 100)), remaining)", New: "return min(base.BasisPoints(percentBP(min(d.Percent, 100))), remaining)"},
+		{File: "tax.go", Old: "return amount.Percent(rate)", New: "return amount.BasisPoints(percentBP(rate))"},
+		{File: "shop_test.go", Old: "Money(1999).Percent(10)", New: "Money(1999).BasisPoints(1000)"},
+	},
 	"rename-find": {
 		{File: "catalog.go", Old: "// Find returns", New: "// Lookup returns"},
 		{File: "catalog.go", Old: ") Find(", New: ") Lookup("},
@@ -57,7 +158,7 @@ func TestTasksFailAsGivenAndPassWhenSolved(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(tasks) < 4 {
+	if len(tasks) < 7 {
 		t.Fatalf("%d tasks", len(tasks))
 	}
 	for _, task := range tasks {
