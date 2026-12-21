@@ -68,12 +68,13 @@ run: build
 test:
 	go test -v $(RACE) ./...
 
-## eval: run the small-context eval with your aig config (costs tokens; WINDOWS=8192,16384 RUNS=2 EVAL_ARGS="-tasks rename-find")
+## eval: run the small-context eval with your aig config (costs tokens; WINDOWS=8192,16384 RUNS=2 MODES=solo,lead EVAL_ARGS="-tasks rename-find")
 WINDOWS   ?= 8192,16384,32768
 RUNS      ?= 1
+MODES     ?= solo
 EVAL_ARGS ?=
 eval:
-	go run ./cmd/aig-eval -windows $(WINDOWS) -runs $(RUNS) $(EVAL_ARGS)
+	go run ./cmd/aig-eval -windows $(WINDOWS) -runs $(RUNS) -modes $(MODES) $(EVAL_ARGS)
 
 ## vet: run go vet
 vet:

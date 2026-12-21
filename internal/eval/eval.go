@@ -189,10 +189,13 @@ func Verify(ctx context.Context, t Task, dir, work string) string {
 
 // Result is one run of one task at one window.
 type Result struct {
-	Task      string `json:"task"`
-	Kind      string `json:"kind"`
-	Window    int    `json:"window"`
-	Lean      string `json:"lean,omitempty"`
+	Task   string `json:"task"`
+	Kind   string `json:"kind"`
+	Window int    `json:"window"`
+	Lean   string `json:"lean,omitempty"`
+	// Mode is "solo" (the agent codes itself) or "lead" (aig --lead: it
+	// delegates coding to worker subagents).
+	Mode      string `json:"mode,omitempty"`
 	Model     string `json:"model"`
 	Run       int    `json:"run"`
 	Passed    bool   `json:"passed"`
@@ -203,8 +206,19 @@ type Result struct {
 	// InputTokens and OutputTokens are summed over the run's requests.
 	InputTokens  int `json:"input_tokens"`
 	OutputTokens int `json:"output_tokens"`
-	// PeakInput is the largest single request.
-	PeakInput   int     `json:"peak_input"`
+	// PeakInput is the largest single request of the main agent (the lead
+	// in lead mode); subagent requests are counted apart.
+	PeakInput int `json:"peak_input"`
+	// SubRequests and SubInputTokens are the subagents' share of Requests
+	// and InputTokens (workers, explore); PeakSubInput is their largest
+	// request.
+	SubRequests    int `json:"sub_requests,omitempty"`
+	SubInputTokens int `json:"sub_input_tokens,omitempty"`
+	PeakSubInput   int `json:"peak_sub_input,omitempty"`
+	// Delegations counts delegate calls; LeadRefused counts the lead's own
+	// edits that were refused as too large (lead mode).
+	Delegations int     `json:"delegations,omitempty"`
+	LeadRefused int     `json:"lead_refused,omitempty"`
 	Compactions int     `json:"compactions"`
 	Prunes      int     `json:"prunes"`
 	Overflows   int     `json:"overflows"`
@@ -219,6 +233,7 @@ type Agent struct {
 	Provider string
 	Model    string
 	Lean     string   // --lean, "" = config
+	Lead     bool     // --lead
 	Extra    []string // more arguments
 }
 
@@ -236,6 +251,9 @@ func (a Agent) RunAgent(ctx context.Context, t Task, work string, window int, r 
 		"--context-window", fmt.Sprint(window)}
 	if a.Lean != "" {
 		args = append(args, "--lean", a.Lean)
+	}
+	if a.Lead {
+		args = append(args, "--lead")
 	}
 	if a.Provider != "" {
 		args = append(args, "--provider", a.Provider)
@@ -277,6 +295,9 @@ func parseStream(rd interface{ Read([]byte) (int, error) }, r *Result) error {
 	for sc.Scan() {
 		var ev struct {
 			Type        string   `json:"type"`
+			Name        string   `json:"name"`
+			Result      string   `json:"result"`
+			Denied      bool     `json:"denied"`
 			Text        string   `json:"text"`
 			InputTokens int      `json:"input_tokens"`
 			Subagent    bool     `json:"subagent"`
@@ -301,8 +322,20 @@ func parseStream(rd interface{ Read([]byte) (int, error) }, r *Result) error {
 		case "init":
 			r.Model = ev.Model
 		case "usage":
-			if !ev.Subagent {
+			if ev.Subagent {
+				r.SubRequests++
+				r.SubInputTokens += ev.InputTokens
+				r.PeakSubInput = max(r.PeakSubInput, ev.InputTokens)
+			} else {
 				r.PeakInput = max(r.PeakInput, ev.InputTokens)
+			}
+		case "tool_start":
+			if ev.Name == "delegate" {
+				r.Delegations++
+			}
+		case "tool_result":
+			if ev.Denied && strings.HasPrefix(ev.Result, "Lead mode: this edit") {
+				r.LeadRefused++
 			}
 		case "notice":
 			switch {

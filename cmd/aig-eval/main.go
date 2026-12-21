@@ -36,17 +36,18 @@ func main() {
 		provider = flag.String("provider", "", "provider (default: from config)")
 		model    = flag.String("model", "", "model (default: from config)")
 		lean     = flag.String("lean", "", "pass --lean auto|on|off to aig (default: config)")
+		modes    = flag.String("modes", "solo", "comma-separated modes: solo (the agent codes itself), lead (aig --lead: it delegates to worker subagents)")
 		out      = flag.String("out", "eval-results.jsonl", "file the results are appended to")
 		keep     = flag.Bool("keep", false, "keep the scratch directories")
 	)
 	flag.Parse()
-	if err := run(*bin, *dir, *only, *windows, *runs, eval.Agent{Provider: *provider, Model: *model, Lean: *lean}, *out, *keep); err != nil {
+	if err := run(*bin, *dir, *only, *windows, *modes, *runs, eval.Agent{Provider: *provider, Model: *model, Lean: *lean}, *out, *keep); err != nil {
 		fmt.Fprintln(os.Stderr, "aig-eval:", err)
 		os.Exit(1)
 	}
 }
 
-func run(bin, dir, only, windowList string, runs int, agent eval.Agent, out string, keep bool) error {
+func run(bin, dir, only, windowList, modeList string, runs int, agent eval.Agent, out string, keep bool) error {
 	var names []string
 	if only != "" {
 		names = strings.Split(only, ",")
@@ -65,6 +66,15 @@ func run(bin, dir, only, windowList string, runs int, agent eval.Agent, out stri
 			return fmt.Errorf("bad window %q", s)
 		}
 		ws = append(ws, n)
+	}
+	var modes []string
+	for _, s := range strings.Split(modeList, ",") {
+		switch m := strings.TrimSpace(s); m {
+		case "solo", "lead":
+			modes = append(modes, m)
+		default:
+			return fmt.Errorf("bad mode %q (solo or lead)", s)
+		}
 	}
 
 	scratch, err := os.MkdirTemp("", "aig-eval-")
@@ -106,47 +116,57 @@ func run(bin, dir, only, windowList string, runs int, agent eval.Agent, out stri
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
 	defer stop()
 	var results []eval.Result
-	total, n := len(tasks)*len(ws)*runs, 0
+	total, n := len(tasks)*len(ws)*len(modes)*runs, 0
 	for _, t := range tasks {
 		for _, w := range ws {
 			for i := 1; i <= runs; i++ {
-				if ctx.Err() != nil {
-					break
-				}
-				n++
-				r := eval.Result{Task: t.Name, Kind: t.Kind, Window: w, Lean: agent.Lean, Run: i}
-				fmt.Fprintf(os.Stderr, "[%d/%d] %s @ %d tokens, run %d… ", n, total, t.Name, w, i)
-				work := filepath.Join(scratch, fmt.Sprintf("%s-%d-%d", t.Name, w, i), "repo")
-				if err := os.MkdirAll(work, 0o755); err != nil {
-					return err
-				}
-				if err := eval.Prepare(t, dir, work); err != nil {
-					return fmt.Errorf("%s: %w", t.Name, err)
-				}
-				if err := agent.RunAgent(ctx, t, work, w, &r); err != nil {
-					r.AgentErr = strings.TrimSpace(r.AgentErr + " " + err.Error())
-				}
-				if ctx.Err() == nil {
-					r.Failure = eval.Verify(ctx, t, dir, work)
-					r.Passed = r.Failure == ""
-				}
-				status := "PASS"
-				if !r.Passed {
-					status = "FAIL"
-				}
-				fmt.Fprintf(os.Stderr, "%s (%d requests, %d tool calls, peak %d tokens, %.0fs)\n", status, r.Requests, r.ToolCalls, r.PeakInput, r.Seconds)
-				if r.AgentErr != "" {
-					fmt.Fprintln(os.Stderr, "   agent:", r.AgentErr)
-					if r.Requests == 0 && strings.Contains(r.AgentErr, "configuration error") {
-						return fmt.Errorf("aig could not start; fix its configuration first")
+				// Modes alternate within a run, so a slow patch of the
+				// provider hits both alike.
+				for _, mode := range modes {
+					if ctx.Err() != nil {
+						break
 					}
-				}
-				if r.Failure != "" {
-					fmt.Fprintln(os.Stderr, "   "+strings.ReplaceAll(firstLines(r.Failure, 6), "\n", "\n   "))
-				}
-				results = append(results, r)
-				if err := enc.Encode(r); err != nil {
-					return err
+					n++
+					agent := agent
+					agent.Lead = mode == "lead"
+					r := eval.Result{Task: t.Name, Kind: t.Kind, Window: w, Lean: agent.Lean, Mode: mode, Run: i}
+					fmt.Fprintf(os.Stderr, "[%d/%d] %s @ %d tokens, %s, run %d… ", n, total, t.Name, w, mode, i)
+					work := filepath.Join(scratch, fmt.Sprintf("%s-%d-%s-%d", t.Name, w, mode, i), "repo")
+					if err := os.MkdirAll(work, 0o755); err != nil {
+						return err
+					}
+					if err := eval.Prepare(t, dir, work); err != nil {
+						return fmt.Errorf("%s: %w", t.Name, err)
+					}
+					if err := agent.RunAgent(ctx, t, work, w, &r); err != nil {
+						r.AgentErr = strings.TrimSpace(r.AgentErr + " " + err.Error())
+					}
+					if ctx.Err() == nil {
+						r.Failure = eval.Verify(ctx, t, dir, work)
+						r.Passed = r.Failure == ""
+					}
+					status := "PASS"
+					if !r.Passed {
+						status = "FAIL"
+					}
+					extra := ""
+					if agent.Lead {
+						extra = fmt.Sprintf(", %d delegations", r.Delegations)
+					}
+					fmt.Fprintf(os.Stderr, "%s (%d requests, %d tool calls%s, peak %d tokens, %.0fs)\n", status, r.Requests, r.ToolCalls, extra, r.PeakInput, r.Seconds)
+					if r.AgentErr != "" {
+						fmt.Fprintln(os.Stderr, "   agent:", r.AgentErr)
+						if r.Requests == 0 && strings.Contains(r.AgentErr, "configuration error") {
+							return fmt.Errorf("aig could not start; fix its configuration first")
+						}
+					}
+					if r.Failure != "" {
+						fmt.Fprintln(os.Stderr, "   "+strings.ReplaceAll(firstLines(r.Failure, 6), "\n", "\n   "))
+					}
+					results = append(results, r)
+					if err := enc.Encode(r); err != nil {
+						return err
+					}
 				}
 			}
 		}

@@ -124,7 +124,7 @@ Prerequisite for headless mode, subagents and proper tests.
   only make edits of up to 5 lines itself. Workers may write only the files they were given, and their
   approvals reach the user.
   - ⬜ Phase 2: several workers in parallel with file-ownership locks, optional key per worker.
-  - ⬜ Phase 3: compare lead mode with solo mode in `make eval`.
+  - ✅ Phase 3: `make eval MODES=solo,lead` compares lead mode with solo mode (pass rate, lead and worker token use, delegations, refused lead edits). Needs a real run to judge.
 - ⬜ **Semantic search** (postponed): embeddings (NIM / Gemini) in SQLite with a
   `semantic_search` tool. Revisit after Phase 6, once there's real usage data for
   `repo_map` + `explore` + `project_overview`.
