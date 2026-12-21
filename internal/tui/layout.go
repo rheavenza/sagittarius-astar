@@ -211,6 +211,9 @@ func (m Model) modeBadge() string {
 	if m.pendingMode != nil {
 		pending = "…" // applies when Shift+Tab settles
 	}
+	if m.agent.LeadMode() {
+		pending += " · 👷 lead"
+	}
 	switch m.shownMode() {
 	case agent.ModeAcceptEdits:
 		return lipgloss.NewStyle().Foreground(colorGreen).Bold(true).Render("✎ accept edits" + pending)

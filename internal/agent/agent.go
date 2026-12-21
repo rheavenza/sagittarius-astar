@@ -110,6 +110,7 @@ type Agent struct {
 
 	mode     atomic.Int32 // Mode
 	planMode atomic.Bool
+	leadMode atomic.Bool // see delegate.go
 
 	restricted atomic.Bool
 }
@@ -340,6 +341,9 @@ func (a *Agent) Run(ctx context.Context, history []llm.Message) <-chan Event {
 	}
 	if t.planMode {
 		t.tailNote = planDirective
+	} else if a.leadMode.Load() {
+		t.lead = true
+		t.tailNote = leadDirective
 	}
 	a.mu.Unlock()
 
@@ -387,6 +391,16 @@ type turn struct {
 	sub bool
 	// toolDefs, if non-nil, replaces the normal tool set.
 	toolDefs []llm.Tool
+
+	// lead marks a lead-mode turn: it gets the delegate tool and may only
+	// make tiny edits itself (see delegate.go).
+	lead bool
+	// worker, set on a coding worker's sub turn, is what it may write. A
+	// worker may also ask for approval (forwarded to the user).
+	worker *workerScope
+	// maxRounds and limitMsg bound a sub turn (0/"" = explore's).
+	maxRounds int
+	limitMsg  string
 }
 
 // ensureCheckpoint snapshots the workspace before the first change of the
@@ -486,6 +500,9 @@ func (t *turn) stream(ctx context.Context) (text, reasoning string, calls []llm.
 		}
 		if !t.a.outputs.empty() {
 			defs = append(defs, readOutputDefinition())
+		}
+		if t.lead {
+			defs = append(defs, delegateDefinition())
 		}
 		if len(t.a.jobs.list()) > 0 {
 			defs = append(defs, jobDefinition())

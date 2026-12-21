@@ -251,7 +251,7 @@ func (m Model) handleRemote(msg remoteMsg) (Model, tea.Cmd) {
 
 // remoteCommands are the slash commands the phone may send.
 var remoteCommands = map[string]bool{
-	"/new": true, "/clear": true, "/compact": true, "/plan": true, "/go": true,
+	"/new": true, "/clear": true, "/compact": true, "/plan": true, "/go": true, "/lead": true,
 	"/undo": true, "/redo": true, "/mode": true, "/model": true,
 }
 

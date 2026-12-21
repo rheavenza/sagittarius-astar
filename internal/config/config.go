@@ -132,6 +132,10 @@ type FileConfig struct {
 	// tools on request, and sizes reads, the repo map and project
 	// instructions to the window.
 	Lean string `json:"lean,omitempty"`
+	// LeadMode starts sessions in lead mode: the main agent splits the work,
+	// delegates coding to worker subagents (on the "subagent" client) and
+	// verifies it, making only tiny edits itself. /lead toggles it.
+	LeadMode bool `json:"lead_mode,omitempty"`
 	// Prices overrides the built-in price table (USD per million tokens)
 	// per exact model id, e.g. {"deepseek-v4-pro": {"input": 0.435,
 	// "cached_input": 0.0036, "output": 0.87}}. {} marks a model free.

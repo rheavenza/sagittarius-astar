@@ -388,6 +388,7 @@ func (m Model) update(msg tea.Msg) (Model, tea.Cmd) {
 						"/exit",
 						"/help",
 						"/history",
+						"/lead",
 						"/load",
 						"/mode",
 						"/model",
@@ -1218,14 +1219,14 @@ func (m *Model) loadHistory(history []llm.Message, keepScroll bool) {
 		} else if msg.Role == llm.RoleTool {
 			if strings.HasPrefix(msg.Content, "Error:") {
 				m.outputLines = append(m.outputLines, errorStyle.Render(fmt.Sprintf("✗ Tool %s failed", msg.ToolName)))
-				if msg.ToolName == "run_command" || msg.ToolName == "run_checks" || msg.ToolName == "explore" {
+				if msg.ToolName == "run_command" || msg.ToolName == "run_checks" || msg.ToolName == "explore" || msg.ToolName == "delegate" {
 					m.outputLines = append(m.outputLines, m.block(errorStyle, msg.Content))
 				}
 			} else {
 				if !quietResult(msg.ToolName) {
 					m.outputLines = append(m.outputLines, lipgloss.NewStyle().Foreground(colorGreen).Render(fmt.Sprintf("✓ Tool %s done", msg.ToolName)))
 				}
-				if msg.ToolName == "run_command" || msg.ToolName == "run_checks" || msg.ToolName == "explore" {
+				if msg.ToolName == "run_command" || msg.ToolName == "run_checks" || msg.ToolName == "explore" || msg.ToolName == "delegate" {
 					m.outputLines = append(m.outputLines, m.outputBlock(execResultStyle, msg.ToolName, msg.Content))
 				}
 			}

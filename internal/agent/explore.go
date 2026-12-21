@@ -205,11 +205,15 @@ func (t *turn) subagentProvider() (p llm.Provider, own bool) {
 // runSub is the subagent loop: like run, but it returns the final text
 // instead of emitting a DoneEvent, and forces an answer at the round limit.
 func (t *turn) runSub(ctx context.Context) (answer string, rounds, uses int, err error) {
+	maxRounds, limitMsg := exploreMaxRounds, exploreLimitMsg
+	if t.maxRounds > 0 {
+		maxRounds, limitMsg = t.maxRounds, t.limitMsg
+	}
 	for round := 0; ; round++ {
-		final := round >= exploreMaxRounds
+		final := round >= maxRounds
 		if final {
 			t.toolDefs = []llm.Tool{} // no tools: the model must answer
-			t.history = append(t.history, llm.Message{Role: llm.RoleUser, Content: exploreLimitMsg})
+			t.history = append(t.history, llm.Message{Role: llm.RoleUser, Content: limitMsg})
 		}
 		text, _, calls, err := t.stream(ctx)
 		if err != nil {

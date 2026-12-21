@@ -156,6 +156,7 @@ aig key delete deepseek
 
   Writes outside the workspace always ask. Set the startup mode with `"permission_mode": "accept-edits"` in config. `/approve-tools on|off` is a shortcut for `/mode auto|ask`.
 - `/plan [task]` turns on **plan mode**: the agent can only read and search, then replies with a numbered plan. `/go` approves it and the agent implements it; `/plan off` leaves plan mode.
+- `/lead [on|off]` turns on **lead mode** (also `--lead`, or `"lead_mode": true` in config): the agent acts as a tech lead. It investigates, splits the task, hands each piece to a coding worker with `delegate`, and verifies the result by reading the worker's diff and running the build and tests. It may still make tiny edits itself (up to 5 changed lines); larger ones are refused with a pointer to `delegate`. See [Lead mode](#lead-mode-coding-workers).
 - To remove old checkpoint refs: `git for-each-ref --format='%(refname)' refs/aig/ | xargs -n1 git update-ref -d`
 
 ### Display
@@ -187,6 +188,7 @@ On startup aig builds a context block that is appended to the system prompt of e
 | `find_symbol` | Where a function, method, type or variable is defined and every line that uses it, each tagged with its enclosing function (the callers). Go is matched on the syntax tree (no comments or strings); for `Type.Method` only selector uses count, and only in the defining package and files that import it. Python, JS/TS, Rust and shell by whole word. Not type-checked. `name`, `dir` |
 | `todo_write` | The model's todo list for a multi-step task (pending / in progress / done). It lives in the conversation and is copied into the summary when the history is compacted, so long tasks keep their plan |
 | `explore` | Hands a codebase question to a subagent that starts with a fresh context and has only local read-only tools. Only its answer comes back, so the raw tool output never enters the main context. Several explore calls in one response run in parallel (up to 3 at a time) |
+| `delegate` | Lead mode only. Hands one coding task to a worker subagent with a fresh context: `task`, `files` (the only files it may create or change), `context` (pointers such as path:line and signatures) and `check` (a command it runs before reporting). Returns the worker's report, a list of its files and a diff of them sized to the context window |
 | `project_overview` | Reads the `/summarize` index: the project overview and folder list, one folder, or one file. Files that changed since are flagged. Offered once an index exists |
 | `run_checks` | Runs the project checks from `.aig/config.json` (only offered when some are configured) |
 
@@ -246,6 +248,14 @@ Put the project's checks in `.aig/config.json` (working directory or git root). 
 - `/model` and `/models <filter>` fetch the live model list from the endpoint, so new catalog models work without an aig update.
 - Tool calling depends on the model: check its card on build.nvidia.com. Models without tool support may reject requests that include tools.
 - Mid-conversation system messages are folded into user turns, since many open-model chat templates reject them.
+
+### Lead mode (coding workers)
+In lead mode the main agent never has to hold large files or long test logs: each piece of work goes to a worker that starts fresh, and only its short report and diff come back. This suits small-context models, and the lead can run on a stronger model than the workers.
+
+- Workers are subagents, so they use the `subagent` client below (its own key and model when configured). Phase 1 runs one worker at a time.
+- A worker reads files, edits only the files the lead listed in `files` (writes elsewhere are refused and it says so in its report), and runs commands in the foreground. It can't explore, delegate or start background jobs, and gets 30 rounds.
+- A worker's writes and commands follow the permission mode like the lead's own: in `ask` mode you approve them (the prompt says `worker ·`), in `accept-edits` its edits inside the workspace apply without asking. One checkpoint covers the lead's turn, so `/undo` reverts the workers' changes too.
+- Plan mode takes precedence: with both on, the agent only plans.
 
 ### Subagents on their own key
 Subagents (`explore`) use the session's client by default, so their requests count against the same rate limit (hosted NIM allows 40 requests per minute). A `subagent` block gives them their own client:
@@ -368,7 +378,7 @@ The desktop never listens on a port. The relay passes the conversation through a
 | `/remote qr` | Show the pairing QR code again |
 | `/remote pair` | Pair one phone for use outside the tailnet (see below) |
 
-From the phone you can send messages (queued while a turn runs) and `/new`, `/clear`, `/compact`, `/plan`, `/go`, `/undo`, `/redo`, `/mode …` and `/model <id>`. Other commands only work in the terminal. Anyone with the token controls your sessions, sudo included. Keep it private: the QR code contains it, and `aig relay` writes it to `relay_token` with mode 0600.
+From the phone you can send messages (queued while a turn runs) and `/new`, `/clear`, `/compact`, `/plan`, `/go`, `/lead`, `/undo`, `/redo`, `/mode …` and `/model <id>`. Other commands only work in the terminal. Anyone with the token controls your sessions, sudo included. Keep it private: the QR code contains it, and `aig relay` writes it to `relay_token` with mode 0600.
 
 #### Outside the tailnet
 
@@ -434,6 +444,7 @@ In auto mode aig runs an agent's tasks without asking, like yours. An agent that
 | `/checkpoints` | List workspace checkpoints |
 | `/mode [ask\|edits\|auto\|plan]` | Permission mode (Shift+Tab cycles) |
 | `/plan [task]` / `/go` | Plan mode (read-only investigation → plan), then approve and implement |
+| `/lead [on\|off]` | Lead mode: the agent plans, delegates coding to worker subagents and verifies; it only makes tiny edits itself |
 | `/provider` | List available providers |
 | `/provider <name>` | Switch the active provider on-the-fly (keeps conversation history) |
 | `/persona` | List available personas configured |
