@@ -34,7 +34,7 @@ LDFLAGS    := -ldflags="-s -w -X main.version=$(VERSION)"
 # which is the default on Windows without gcc.
 RACE       := $(if $(filter 1,$(shell go env CGO_ENABLED)),-race,)
 
-.PHONY: all build build-linux build-windows build-all clean test vet fmt tidy run help
+.PHONY: all build build-linux build-windows build-all clean test vet fmt tidy run eval help
 
 all: build
 
@@ -67,6 +67,13 @@ run: build
 ## test: run all unit tests (with -race when cgo is available)
 test:
 	go test -v $(RACE) ./...
+
+## eval: run the small-context eval with your aig config (costs tokens; WINDOWS=8192,16384 RUNS=2 EVAL_ARGS="-tasks rename-find")
+WINDOWS   ?= 8192,16384,32768
+RUNS      ?= 1
+EVAL_ARGS ?=
+eval:
+	go run ./cmd/aig-eval -windows $(WINDOWS) -runs $(RUNS) $(EVAL_ARGS)
 
 ## vet: run go vet
 vet:

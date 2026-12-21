@@ -58,6 +58,8 @@ var (
 	flagPermissionMode string
 	flagListSessions   bool
 	flagLead           bool
+	flagContextWindow  int
+	flagLean           string
 
 	version = "dev" // Injected by LDFLAGS during build
 )
@@ -165,6 +167,14 @@ func init() {
 		"Resume a previous conversation by session ID (defaults to 'latest' if flag is present but no ID is provided)",
 	)
 	rootCmd.PersistentFlags().Lookup("resume").NoOptDefVal = "latest"
+	rootCmd.PersistentFlags().IntVar(
+		&flagContextWindow, "context-window", 0,
+		"Use this context window (tokens) for every model, e.g. to test how aig works with a small one",
+	)
+	rootCmd.PersistentFlags().StringVar(
+		&flagLean, "lean", "",
+		"Small-context profile: auto | on | off (overrides lean in config)",
+	)
 	rootCmd.PersistentFlags().StringVar(
 		&flagLogLevel, "log-level", "info",
 		"Log verbosity written to file (debug | info | warn | error)",
@@ -178,6 +188,12 @@ func init() {
 // runRoot starts the TUI, or runs one prompt headless with -p.
 func runRoot(cmd *cobra.Command, args []string) error {
 	defer sandbox.StopAllJobs() // background jobs end with aig
+	if _, ok := agent.ParseLeanMode(flagLean); !ok {
+		return fmt.Errorf("unknown --lean %q (auto | on | off)", flagLean)
+	}
+	if flagContextWindow < 0 {
+		return fmt.Errorf("--context-window must be positive")
+	}
 	if flagListSessions {
 		return listSessions(cmd.OutOrStdout(), args)
 	}

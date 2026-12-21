@@ -16,3 +16,6 @@ result-*
 # Archives
 *.zip
 
+
+# Eval results (make eval)
+eval-results.jsonl

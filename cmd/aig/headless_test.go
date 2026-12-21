@@ -9,6 +9,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -317,5 +318,38 @@ func TestListSessionsAndResumeByID(t *testing.T) {
 	sent := fmt.Sprint(messages(f.requests[0]))
 	if !strings.Contains(sent, "fractional scaling") || strings.Contains(sent, "retry logic") {
 		t.Fatalf("resumed the wrong session: %s", sent)
+	}
+}
+
+func TestHeadlessContextWindowAndLeanFlags(t *testing.T) {
+	home, dir := t.TempDir(), t.TempDir()
+	tools := func(req map[string]any) []string {
+		var names []string
+		for _, d := range req["tools"].([]any) {
+			names = append(names, d.(map[string]any)["function"].(map[string]any)["name"].(string))
+		}
+		return names
+	}
+
+	f := &fakeModel{replies: []string{textReply("ok")}}
+	r := runAig(t, f, home, dir, "", "-p", "--output-format", "stream-json", "--context-window", "8192", "hi")
+	if r.code != 0 || !strings.Contains(r.stdout, `"context_window":8192`) {
+		t.Fatalf("exit %d, stdout: %s\nstderr: %s", r.code, r.stdout, r.stderr)
+	}
+	if names := tools(f.requests[0]); !slices.Contains(names, "more_tools") || slices.Contains(names, "web_search") {
+		t.Errorf("8k window: tools %v, want lean ones", names)
+	}
+
+	f = &fakeModel{replies: []string{textReply("ok")}}
+	r = runAig(t, f, home, dir, "", "-p", "--context-window", "8192", "--lean", "off", "hi")
+	if r.code != 0 {
+		t.Fatalf("exit %d: %s", r.code, r.stderr)
+	}
+	if names := tools(f.requests[0]); slices.Contains(names, "more_tools") || !slices.Contains(names, "web_search") {
+		t.Errorf("--lean off: tools %v", names)
+	}
+
+	if r := runAig(t, &fakeModel{}, home, dir, "", "-p", "--lean", "maybe", "hi"); r.code == 0 || !strings.Contains(r.stderr, "unknown --lean") {
+		t.Errorf("--lean maybe: exit %d, stderr %s", r.code, r.stderr)
 	}
 }
