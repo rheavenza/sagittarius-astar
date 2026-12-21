@@ -95,7 +95,8 @@ func LoadTasks(dir string, only []string) ([]Task, error) {
 	return out, nil
 }
 
-// Prepare copies the task's repository into work, applies its patches and
+// Prepare copies the task's repository into work (with LF line endings),
+// applies its patches and
 // commits the result to a fresh git repository (when git is installed), so
 // the agent's repo map and checkpoints work as in a real project.
 func Prepare(t Task, dir, work string) error {
@@ -139,7 +140,7 @@ func Verify(ctx context.Context, t Task, dir, work string) string {
 	for _, f := range t.Unchanged {
 		want, err1 := os.ReadFile(filepath.Join(dir, "repos", t.Repo, filepath.FromSlash(f)))
 		got, err2 := os.ReadFile(filepath.Join(work, filepath.FromSlash(f)))
-		if err1 != nil || err2 != nil || !bytes.Equal(want, got) {
+		if err1 != nil || err2 != nil || !bytes.Equal(toLF(want), toLF(got)) {
 			fails = append(fails, f+" was changed")
 		}
 	}
@@ -195,14 +196,17 @@ type Result struct {
 	Lean   string `json:"lean,omitempty"`
 	// Mode is "solo" (the agent codes itself) or "lead" (aig --lead: it
 	// delegates coding to worker subagents).
-	Mode      string `json:"mode,omitempty"`
-	Model     string `json:"model"`
-	Run       int    `json:"run"`
-	Passed    bool   `json:"passed"`
-	Failure   string `json:"failure,omitempty"`
-	AgentErr  string `json:"agent_error,omitempty"`
-	Requests  int    `json:"requests"`
-	ToolCalls int    `json:"tool_calls"`
+	Mode    string `json:"mode,omitempty"`
+	Model   string `json:"model"`
+	Run     int    `json:"run"`
+	Passed  bool   `json:"passed"`
+	Failure string `json:"failure,omitempty"`
+	// SetupError means the task could not be set up, so the agent never
+	// ran; such runs are left out of the summary's counts.
+	SetupError string `json:"setup_error,omitempty"`
+	AgentErr   string `json:"agent_error,omitempty"`
+	Requests   int    `json:"requests"`
+	ToolCalls  int    `json:"tool_calls"`
 	// InputTokens and OutputTokens are summed over the run's requests.
 	InputTokens  int `json:"input_tokens"`
 	OutputTokens int `json:"output_tokens"`
@@ -378,8 +382,15 @@ func copyTree(src, dst string) error {
 		if err != nil {
 			return err
 		}
-		return os.WriteFile(target, data, 0o644)
+		return os.WriteFile(target, toLF(data), 0o644)
 	})
+}
+
+// toLF turns CRLF line endings into LF. A Windows checkout with
+// core.autocrlf has CRLF fixtures, while task patches and checks are
+// written with LF.
+func toLF(b []byte) []byte {
+	return bytes.ReplaceAll(b, []byte("\r\n"), []byte("\n"))
 }
 
 func tail(s string, n int) string {
