@@ -72,6 +72,7 @@ func (m *Model) refreshSubagent(fc *config.FileConfig) {
 		return
 	}
 	m.subagentFingerprint = fp
+	m.agent.SetWorkerProviders(nil, "")
 	switch {
 	case !ok:
 		m.agent.SetSubagentProvider(nil, "", nil)
@@ -81,6 +82,13 @@ func (m *Model) refreshSubagent(fc *config.FileConfig) {
 		p, err := spec.Build(fc)
 		if err != nil {
 			err = fmt.Errorf("subagent: %w", err)
+		} else {
+			workers, werr := spec.BuildWorkers(fc)
+			if werr != nil {
+				p, err = nil, werr
+			} else {
+				m.agent.SetWorkerProviders(workers, spec.Label())
+			}
 		}
 		m.agent.SetSubagentProvider(p, spec.Label(), err)
 	}

@@ -46,6 +46,13 @@ func (t *turn) ask(ctx context.Context, req *ApprovalRequest) (ApprovalReply, bo
 	if t.sub && t.worker == nil {
 		return ApprovalReply{}, false // explore subagents can't reach the user
 	}
+	// Parallel workers would otherwise put several requests in front of
+	// the user at once; front-ends show one at a time.
+	t.a.askMu.Lock()
+	defer t.a.askMu.Unlock()
+	if ctx.Err() != nil {
+		return ApprovalReply{}, false
+	}
 	t.emit(ApprovalEvent{Req: req})
 	select {
 	case rep := <-req.reply:

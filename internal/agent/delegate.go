@@ -8,6 +8,7 @@ import (
 	"runtime"
 	"sort"
 	"strings"
+	"sync"
 
 	"github.com/clitorhea/sagittarius-astar.git/internal/llm"
 	"github.com/clitorhea/sagittarius-astar.git/internal/tools"
@@ -33,7 +34,130 @@ const (
 	workerMaxRounds = 30
 	// maxDelegateFiles caps the files one worker may own.
 	maxDelegateFiles = 12
+	// maxParallelWorkers caps how many delegate calls of one batch run at
+	// once.
+	maxParallelWorkers = 3
 )
+
+// workerClient is one client workers can run on.
+type workerClient struct {
+	provider llm.Provider
+	own      bool   // not the main client: its usage doesn't calibrate the budget
+	label    string // "provider:model", for notices
+	model    string // for pricing its usage
+}
+
+// SetWorkerProviders adds clients with keys of their own for coding
+// workers (config subagent.worker_keys), labelled like the subagent
+// client. Parallel workers spread over the subagent client and these, so
+// each key stays under its own rate limit. nil removes them.
+func (a *Agent) SetWorkerProviders(ps []llm.Provider, label string) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	a.workerExtra = a.workerExtra[:0]
+	_, model, _ := strings.Cut(label, ":")
+	for i, p := range ps {
+		a.workerExtra = append(a.workerExtra, workerClient{provider: p, own: true, label: fmt.Sprintf("%s (worker key %d)", label, i+1), model: model})
+	}
+	a.workerBusy = make([]int, len(a.workerExtra)+1)
+}
+
+// acquireWorkerClient picks the least busy client for a worker: the
+// subagent client (index 0) or one with a worker key. release frees it.
+func (t *turn) acquireWorkerClient() (c workerClient, release func()) {
+	p, own := t.subagentProvider()
+	base := workerClient{provider: p, own: own}
+	if own {
+		base.label = t.a.subagentClient().label
+		_, base.model, _ = strings.Cut(base.label, ":")
+	}
+	a := t.a
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if len(a.workerBusy) != len(a.workerExtra)+1 {
+		a.workerBusy = make([]int, len(a.workerExtra)+1)
+	}
+	pick := 0
+	for i := 1; i < len(a.workerBusy); i++ {
+		if a.workerBusy[i] < a.workerBusy[pick] {
+			pick = i
+		}
+	}
+	a.workerBusy[pick]++
+	busy := a.workerBusy
+	if pick > 0 {
+		c = a.workerExtra[pick-1]
+	} else {
+		c = base
+	}
+	return c, func() {
+		a.mu.Lock()
+		defer a.mu.Unlock()
+		if len(a.workerBusy) == len(busy) {
+			a.workerBusy[pick]--
+		}
+	}
+}
+
+// fileLocks gives each file to one running worker at a time. A worker
+// takes all its files at once or waits, so two workers never deadlock.
+type fileLocks struct {
+	mu      sync.Mutex
+	held    map[string]string // pathKey → tag of the worker holding it
+	changed chan struct{}     // closed (and replaced) on every release
+}
+
+// acquire takes keys for tag, waiting while another worker holds any of
+// them; waiting is called once with the first blocker.
+func (l *fileLocks) acquire(ctx context.Context, keys []string, tag string, waiting func(owner, key string)) error {
+	notified := false
+	for {
+		l.mu.Lock()
+		if l.held == nil {
+			l.held = map[string]string{}
+		}
+		if l.changed == nil {
+			l.changed = make(chan struct{})
+		}
+		blocker, owner := "", ""
+		for _, k := range keys {
+			if o, ok := l.held[k]; ok {
+				blocker, owner = k, o
+				break
+			}
+		}
+		if blocker == "" {
+			for _, k := range keys {
+				l.held[k] = tag
+			}
+			l.mu.Unlock()
+			return nil
+		}
+		ch := l.changed
+		l.mu.Unlock()
+		if !notified && waiting != nil {
+			notified = true
+			waiting(owner, blocker)
+		}
+		select {
+		case <-ch:
+		case <-ctx.Done():
+			return ctx.Err()
+		}
+	}
+}
+
+func (l *fileLocks) release(keys []string) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	for _, k := range keys {
+		delete(l.held, k)
+	}
+	if l.changed != nil {
+		close(l.changed)
+	}
+	l.changed = make(chan struct{})
+}
 
 // SetLeadMode toggles lead mode (applies from the next turn).
 func (a *Agent) SetLeadMode(on bool) { a.leadMode.Store(on) }
@@ -55,6 +179,7 @@ const leadDirective = `# Lead mode (active)
 You are the tech lead. Coding workers write the code; you plan, delegate and verify.
 - Investigate just enough to split the task (repo_map, find_symbol, search_regex, explore). Don't read whole files you won't edit.
 - Hand each piece of work to a worker with delegate: one focused goal, the exact files it may change, pointers to the code it needs (path:line, symbol names, the signatures to follow), and a check command that proves it works. A worker has not seen this conversation: the task must stand on its own.
+- Independent pieces can be separate delegate calls in the same response: they run in parallel (up to 3). Give parallel workers different files; a worker whose files another one holds waits until that one finishes.
 - When pieces depend on each other, delegate the shared part first (types, interfaces, signatures), then the parts that use it.
 - Verify every result: read the diff in the worker's report, and run the build or tests yourself. If something is wrong, delegate a fix with the failure output and what to change. After two failed fixes of the same piece, stop and tell the user what is blocking.
 - You may make tiny edits yourself (at most 5 changed lines, e.g. a typo, an import, a constant). Larger edits are refused: delegate them.
@@ -303,12 +428,25 @@ func (t *turn) delegate(ctx context.Context, call llm.ToolCall) outcome {
 	scope.check = check
 	scope.trust = !a.workersAsk.Load()
 
+	tag := subagentTag(ctx, "worker")
 	t.emit(ToolStartEvent{Call: call, Auto: true})
-	provider, own := t.subagentProvider()
-	subModel := ""
-	if own {
-		_, subModel, _ = strings.Cut(a.subagentClient().label, ":")
-		t.emit(NoticeEvent{Level: NoticeInfo, Text: "  ↳ worker on " + a.subagentClient().label})
+
+	keys := make([]string, 0, len(paths))
+	for _, p := range paths {
+		keys = append(keys, pathKey(p))
+	}
+	err := a.locks.acquire(ctx, keys, tag, func(owner, key string) {
+		t.emit(NoticeEvent{Level: NoticeInfo, Text: fmt.Sprintf("  ↳ %s: waiting for %s, which is changing %s", tag, owner, a.relPath(scope.owned[key]))})
+	})
+	if err != nil {
+		return outcome{err: fmt.Errorf("delegate: aborted by user")}
+	}
+	defer a.locks.release(keys)
+
+	client, releaseClient := t.acquireWorkerClient()
+	defer releaseClient()
+	if client.own {
+		t.emit(NoticeEvent{Level: NoticeInfo, Text: "  ↳ " + tag + " on " + client.label})
 	}
 
 	before := make([]fileState, len(paths))
@@ -321,9 +459,9 @@ func (t *turn) delegate(ctx context.Context, call llm.ToolCall) outcome {
 	ch := make(chan Event, 64)
 	sub := &turn{
 		a:            a,
-		provider:     provider,
-		ownProvider:  own,
-		subModel:     subModel,
+		provider:     client.provider,
+		ownProvider:  client.own,
+		subModel:     client.model,
 		contextBlock: a.contextBlockSnapshot(),
 		history: []llm.Message{
 			{Role: llm.RoleSystem, Content: workerPrompt},
@@ -352,19 +490,19 @@ func (t *turn) delegate(ctx context.Context, call llm.ToolCall) outcome {
 	for ev := range ch {
 		switch e := ev.(type) {
 		case ToolStartEvent:
-			t.emit(NoticeEvent{Level: NoticeInfo, Text: "  ↳ worker: " + describeCall(e.Call)})
+			t.emit(NoticeEvent{Level: NoticeInfo, Text: "  ↳ " + tag + ": " + describeCall(e.Call)})
 		case UsageEvent:
 			t.emit(e)
 		case NoticeEvent:
 			if strings.HasPrefix(e.Text, "📌") {
 				continue
 			}
-			e.Text = "  ↳ worker: " + e.Text
+			e.Text = "  ↳ " + tag + ": " + e.Text
 			t.emit(e)
 		case ApprovalEvent:
 			// The user approves a worker's writes and commands like the
 			// lead's own (per the permission mode).
-			e.Req.Title = "worker · " + e.Req.Title
+			e.Req.Title = tag + " · " + e.Req.Title
 			t.emit(e)
 		}
 	}

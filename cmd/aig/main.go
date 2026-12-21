@@ -460,8 +460,9 @@ func setup() (_ *runtime, err error) {
 	ag.SetWorkersAsk(fc.LeadWorkersAsk)
 	ag.SetContextWindow(lean.window)
 	ag.SetLeanMode(lean.mode)
-	if sp, label, _, err := config.SubagentClient(fc, string(cfg.Provider), cfg.Model); sp != nil || err != nil {
+	if sp, workers, label, _, err := config.SubagentClient(fc, string(cfg.Provider), cfg.Model); sp != nil || err != nil {
 		ag.SetSubagentProvider(sp, label, err)
+		ag.SetWorkerProviders(workers, label)
 		if err != nil {
 			logger.L.Warn("subagent config ignored", "error", err)
 		} else {

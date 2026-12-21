@@ -39,57 +39,86 @@ const exploreLimitMsg = "You have reached the exploration limit. Do not call mor
 // once (each is a stream of requests on the subagent key).
 const maxParallelExplores = 3
 
-type exploreTagKey struct{}
+// subagentTagKey holds a subagent's progress tag when several run in
+// parallel: "explore 2", "worker 3".
+type subagentTagKey struct{}
 
-// exploreTag is the prefix of an explore's progress notices: "explore", or
-// "explore 2" when several run in parallel.
-func exploreTag(ctx context.Context) string {
-	if s, ok := ctx.Value(exploreTagKey{}).(string); ok {
+// subagentTag is the prefix of a subagent's progress notices: def ("explore"
+// or "worker"), or the numbered tag when several run in parallel.
+func subagentTag(ctx context.Context, def string) string {
+	if s, ok := ctx.Value(subagentTagKey{}).(string); ok {
 		return s
 	}
-	return "explore"
+	return def
 }
 
 // startParallelExplores starts the explore calls of a batch that has more
-// than one, at most maxParallelExplores at a time, through the normal
-// execute path (so plan mode and sub-turn rules still apply). runCalls
-// takes each outcome from parallel[i] in order. wait cancels the ones whose
-// results were not used (a loop breaker or an abort ended the batch) and
-// blocks until all have stopped, so none emits after the batch is over.
+// than one, at most maxParallelExplores at a time, and likewise the
+// delegate calls of a lead turn (at most maxParallelWorkers), through the
+// normal execute path (so plan mode and sub-turn rules still apply).
+// runCalls takes each outcome from parallel[i] in order. wait cancels the
+// ones whose results were not used (a loop breaker or an abort ended the
+// batch) and blocks until all have stopped, so none emits after the batch
+// is over.
 func (t *turn) startParallelExplores(ctx context.Context, calls []llm.ToolCall) (parallel map[int]chan outcome, wait func()) {
-	var idx []int
-	for i, c := range calls {
-		if c.Name == "explore" {
-			idx = append(idx, i)
-		}
-	}
-	if len(idx) < 2 || t.sub {
+	if t.sub {
 		return nil, func() {}
 	}
 	ctx, cancel := context.WithCancel(ctx)
-	sem := make(chan struct{}, maxParallelExplores)
 	var wg sync.WaitGroup
-	parallel = make(map[int]chan outcome, len(idx))
-	for n, i := range idx {
-		ch := make(chan outcome, 1)
-		parallel[i] = ch
-		wg.Add(1)
-		go func(call llm.ToolCall, tag string) {
-			defer wg.Done()
-			select {
-			case sem <- struct{}{}:
-				defer func() { <-sem }()
-			case <-ctx.Done():
-				ch <- outcome{err: fmt.Errorf("explore: aborted")}
+	parallel = map[int]chan outcome{}
+	start := func(name string, limit int) {
+		var idx []int
+		for i, c := range calls {
+			if c.Name == name {
+				idx = append(idx, i)
+			}
+		}
+		if len(idx) < 2 {
+			return
+		}
+		if name == "delegate" {
+			if !t.lead {
 				return
 			}
-			ch <- t.execute(context.WithValue(ctx, exploreTagKey{}, tag), call)
-		}(calls[i], fmt.Sprintf("explore %d", n+1))
+			// Before the workers start, so none of them writes it.
+			t.ensureCheckpoint()
+		}
+		sem := make(chan struct{}, limit)
+		for n, i := range idx {
+			ch := make(chan outcome, 1)
+			parallel[i] = ch
+			wg.Add(1)
+			go func(call llm.ToolCall, tag string) {
+				defer wg.Done()
+				select {
+				case sem <- struct{}{}:
+					defer func() { <-sem }()
+				case <-ctx.Done():
+					ch <- outcome{err: fmt.Errorf("%s: aborted", name)}
+					return
+				}
+				ch <- t.execute(context.WithValue(ctx, subagentTagKey{}, tag), call)
+			}(calls[i], fmt.Sprintf("%s %d", tagWord(name), n+1))
+		}
+	}
+	start("explore", maxParallelExplores)
+	start("delegate", maxParallelWorkers)
+	if len(parallel) == 0 {
+		cancel()
+		return nil, func() {}
 	}
 	return parallel, func() {
 		cancel()
 		wg.Wait()
 	}
+}
+
+func tagWord(name string) string {
+	if name == "delegate" {
+		return "worker"
+	}
+	return name
 }
 
 // exploreDefs are the tools an explore subagent may use: local read-only
@@ -120,7 +149,7 @@ func (t *turn) explore(ctx context.Context, call llm.ToolCall) outcome {
 		question += "\n\nHints from the main agent: " + strings.TrimSpace(hints)
 	}
 
-	tag := exploreTag(ctx)
+	tag := subagentTag(ctx, "explore")
 	t.emit(ToolStartEvent{Call: call, Auto: true})
 
 	provider, own := t.subagentProvider()
