@@ -180,3 +180,36 @@ func TestSummaryWithModes(t *testing.T) {
 		t.Error("solo should come before lead")
 	}
 }
+
+func TestPrepareHandlesCRLFCheckout(t *testing.T) {
+	// A Windows checkout with core.autocrlf has CRLF fixtures; task
+	// patches are written with LF.
+	dir := t.TempDir()
+	repo := filepath.Join(dir, "repos", "r")
+	os.MkdirAll(repo, 0o755)
+	os.WriteFile(filepath.Join(repo, "a.go"), []byte("package r\r\n\r\nfunc A() int {\r\n\treturn 1\r\n}\r\n"), 0o644)
+	os.WriteFile(filepath.Join(repo, "b.go"), []byte("package r\r\n"), 0o644)
+	task := Task{Name: "t", Repo: "r", Patches: []Patch{{File: "a.go", Old: "{\n\treturn 1\n}", New: "{\n\treturn 2\n}"}}, Unchanged: []string{"b.go"}}
+	work := filepath.Join(t.TempDir(), "repo")
+	if err := Prepare(task, dir, work); err != nil {
+		t.Fatal(err)
+	}
+	got, _ := os.ReadFile(filepath.Join(work, "a.go"))
+	if string(got) != "package r\n\nfunc A() int {\n\treturn 2\n}\n" {
+		t.Errorf("a.go = %q", got)
+	}
+	// b.go is LF in the work copy and CRLF in the fixture: still unchanged.
+	if f := Verify(context.Background(), task, dir, work); f != "" {
+		t.Errorf("Verify = %q", f)
+	}
+}
+
+func TestSummarySkipsSetupErrors(t *testing.T) {
+	s := Summary([]Result{
+		{Task: "a", Window: 8192, Passed: true, InputTokens: 1000, Seconds: 1},
+		{Task: "b", Window: 8192, SetupError: "patch x.go: old text found 0 times, want 1"},
+	})
+	if !strings.Contains(s, "| **all** | 8.2k | 1/1 |") || !strings.Contains(s, "- b: patch x.go") {
+		t.Errorf("summary:\n%s", s)
+	}
+}

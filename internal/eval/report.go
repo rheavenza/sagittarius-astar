@@ -19,7 +19,12 @@ func Summary(results []Result) string {
 	totals := map[key][]Result{}
 	var keys, totalKeys []key
 	showMode := false
+	skipped := map[string]string{} // task → setup error
 	for _, r := range results {
+		if r.SetupError != "" {
+			skipped[r.Task] = r.SetupError
+			continue
+		}
 		mode := modeOf(r)
 		if mode != "solo" {
 			showMode = true
@@ -63,6 +68,17 @@ func Summary(results []Result) string {
 	}
 	for _, k := range totalKeys {
 		b.WriteString(row("**all**", k.mode, k.window, totals[k], showMode))
+	}
+	if len(skipped) > 0 {
+		names := make([]string, 0, len(skipped))
+		for n := range skipped {
+			names = append(names, n)
+		}
+		sort.Strings(names)
+		b.WriteString("\nNot run (setup failed):\n")
+		for _, n := range names {
+			fmt.Fprintf(&b, "- %s: %s\n", n, skipped[n])
+		}
 	}
 	return b.String()
 }

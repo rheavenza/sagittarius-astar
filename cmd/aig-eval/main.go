@@ -136,7 +136,14 @@ func run(bin, dir, only, windowList, modeList string, runs int, agent eval.Agent
 						return err
 					}
 					if err := eval.Prepare(t, dir, work); err != nil {
-						return fmt.Errorf("%s: %w", t.Name, err)
+						// A broken task shouldn't end the whole eval.
+						r.SetupError = err.Error()
+						fmt.Fprintf(os.Stderr, "SETUP ERROR: %v\n", err)
+						results = append(results, r)
+						if err := enc.Encode(r); err != nil {
+							return err
+						}
+						continue
 					}
 					if err := agent.RunAgent(ctx, t, work, w, &r); err != nil {
 						r.AgentErr = strings.TrimSpace(r.AgentErr + " " + err.Error())
