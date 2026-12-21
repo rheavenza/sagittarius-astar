@@ -1,0 +1,7 @@
+{
+  "repo": "shop",
+  "kind": "feature",
+  "prompt": "Add a FixedOff discount type with a field Value Money: it takes a fixed amount off the order, never more than what remains, and its Describe() reads like \"$5.00 off\". Make ParseCoupon accept codes OFF<dollars> for it, e.g. OFF5 is $5.00 off (OFF0 is invalid). Follow the style of the existing discounts, document the code in ParseCoupon's comment, and add a test.",
+  "hidden": {"fixed_off_eval_test.go": "package shop\n\nimport \"testing\"\n\nfunc TestEvalFixedOff(t *testing.T) {\n\td, err := ParseCoupon(\"off5\")\n\tif err != nil {\n\t\tt.Fatal(err)\n\t}\n\tf, ok := d.(FixedOff)\n\tif !ok || f.Value != Dollars(5, 0) {\n\t\tt.Fatalf(\"ParseCoupon(off5) = %#v\", d)\n\t}\n\tif f.Describe() != \"$5.00 off\" {\n\t\tt.Errorf(\"Describe = %q\", f.Describe())\n\t}\n\tif got := f.Amount(nil, 300); got != 300 {\n\t\tt.Errorf(\"more than remains: %v\", got)\n\t}\n\tif _, err := ParseCoupon(\"OFF0\"); err == nil {\n\t\tt.Error(\"OFF0 accepted\")\n\t}\n\tc := NewCart(testCatalog())\n\tmust(t, c.AddItem(\"PAN\", 1))\n\tc.ApplyDiscount(d)\n\tif off := c.DiscountTotal(); off != Dollars(5, 0) {\n\t\tt.Errorf(\"cart discount = %v\", off)\n\t}\n}\n"},
+  "check": [["go", "vet", "./..."], ["go", "test", "./..."]]
+}

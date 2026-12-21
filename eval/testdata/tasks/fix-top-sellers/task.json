@@ -1,0 +1,10 @@
+{
+  "repo": "shop",
+  "kind": "bug fix in a large file",
+  "prompt": "TestReports fails: TopSellers returns the wrong products. Fix the bug in the code; don't change the tests.",
+  "patches": [
+    {"file": "report.go", "old": "\t\t\treturn list[i].qty > list[j].qty", "new": "\t\t\treturn list[i].qty < list[j].qty"}
+  ],
+  "check": [["go", "test", "./..."]],
+  "unchanged": ["shop_test.go"]
+}

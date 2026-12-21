@@ -21,9 +21,13 @@ type leanProfile struct {
 // built-in persona for its lean variant.
 func applyLean(cfg *config.Config) leanProfile {
 	fc := config.LoadFileConfig()
-	mode, ok := agent.ParseLeanMode(fc.Lean)
+	if flagContextWindow > 0 {
+		llm.ForcedContextWindow = flagContextWindow
+	}
+	setting := firstNonEmpty(flagLean, fc.Lean)
+	mode, ok := agent.ParseLeanMode(setting)
 	if !ok {
-		logger.L.Warn("unknown lean setting in config, using auto", "value", fc.Lean)
+		logger.L.Warn("unknown lean setting, using auto", "value", setting)
 	}
 	p := leanProfile{mode: mode, window: llm.ContextWindow(cfg.Model, fc.ContextWindows)}
 	p.on = agent.IsLean(mode, p.window)
