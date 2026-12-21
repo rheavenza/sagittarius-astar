@@ -111,6 +111,9 @@ type Agent struct {
 	mode     atomic.Int32 // Mode
 	planMode atomic.Bool
 	leadMode atomic.Bool // see delegate.go
+	// workersAsk makes workers ask like the lead does, instead of
+	// running their own-file edits and their check without asking.
+	workersAsk atomic.Bool
 
 	restricted atomic.Bool
 }

@@ -441,6 +441,7 @@ func setup() (_ *runtime, err error) {
 	if flagLead || fc.LeadMode {
 		ag.SetLeadMode(true)
 	}
+	ag.SetWorkersAsk(fc.LeadWorkersAsk)
 	ag.SetContextWindow(lean.window)
 	ag.SetLeanMode(lean.mode)
 	if sp, label, _, err := config.SubagentClient(fc, string(cfg.Provider), cfg.Model); sp != nil || err != nil {

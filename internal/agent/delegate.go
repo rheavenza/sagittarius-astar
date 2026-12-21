@@ -41,6 +41,14 @@ func (a *Agent) SetLeadMode(on bool) { a.leadMode.Store(on) }
 // LeadMode reports whether lead mode is on.
 func (a *Agent) LeadMode() bool { return a.leadMode.Load() }
 
+// SetWorkersAsk chooses how workers are approved. By default (false) a
+// worker's edits to the files it owns and its check command run without
+// asking, whatever the permission mode: the lead chose both, the files are
+// checkpointed, and destructive commands still ask. Anything else a worker
+// does follows the permission mode. true makes workers follow the
+// permission mode for everything.
+func (a *Agent) SetWorkersAsk(on bool) { a.workersAsk.Store(on) }
+
 // leadDirective is sent as a trailing note on every request in lead mode,
 // like planDirective, so toggling it keeps the prompt prefix cacheable.
 const leadDirective = `# Lead mode (active)
@@ -110,6 +118,30 @@ const workerLimitMsg = "You have reached the step limit. Do not call more tools:
 // workerScope is what a worker may write.
 type workerScope struct {
 	owned map[string]string // pathKey → path as the lead gave it (made absolute)
+	// check is the lead's check command; with trust set, it and the
+	// worker's edits to owned files run without asking.
+	check string
+	trust bool
+}
+
+// trusted reports whether the worker's owned-file edits skip approval
+// (false on a nil scope: not a worker).
+func (s *workerScope) trusted() bool { return s != nil && s.trust }
+
+// trustedCommand reports whether call is the worker running its check:
+// the lead's check command exactly, or the project checks.
+func (s *workerScope) trustedCommand(call llm.ToolCall) bool {
+	if !s.trusted() {
+		return false
+	}
+	if call.Name == "run_checks" {
+		return true
+	}
+	if bg, _ := call.Args["background"].(bool); bg {
+		return false
+	}
+	cmd, _ := call.Args["command"].(string)
+	return s.check != "" && strings.TrimSpace(cmd) == s.check
 }
 
 // pathKey normalizes a path for ownership comparisons.
@@ -266,8 +298,10 @@ func (t *turn) delegate(ctx context.Context, call llm.ToolCall) outcome {
 	check, _ := call.Args["check"].(string)
 	check = strings.TrimSpace(check)
 	if check != "" {
-		brief.WriteString("\n# Check\nRun this before reporting: " + check + "\n")
+		brief.WriteString("\n# Check\nRun this exact command before reporting: " + check + "\n")
 	}
+	scope.check = check
+	scope.trust = !a.workersAsk.Load()
 
 	t.emit(ToolStartEvent{Call: call, Auto: true})
 	provider, own := t.subagentProvider()

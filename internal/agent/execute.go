@@ -138,6 +138,9 @@ func (t *turn) execute(ctx context.Context, call llm.ToolCall) outcome {
 
 	switch risk {
 	case tools.RiskExec:
+		if t.worker.trustedCommand(call) {
+			auto = true // destructive commands still ask (runCommand / runChecks)
+		}
 		if call.Name == "run_checks" {
 			return t.runChecks(ctx, call, auto)
 		}
@@ -202,7 +205,7 @@ func (t *turn) write(ctx context.Context, call llm.ToolCall) outcome {
 	}
 
 	mode := t.a.Mode()
-	auto := (mode == ModeAcceptEdits || mode == ModeAuto) &&
+	auto := (mode == ModeAcceptEdits || mode == ModeAuto || t.worker.trusted()) &&
 		t.a.workspaceRoot != "" && workspace.IsInside(t.a.workspaceRoot, pw.Path)
 	if !auto {
 		title := call.Name + ": " + pw.Path

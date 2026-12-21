@@ -123,6 +123,7 @@ func TestDelegateForwardsWorkerApprovals(t *testing.T) {
 	}}
 	a := New(Options{Provider: p, WorkspaceRoot: dir})
 	a.SetLeadMode(true)
+	a.SetWorkersAsk(true)
 	var titles []string
 	evs, msgs := collect(t, a.Run(context.Background(), user("go")), func(r *ApprovalRequest) {
 		titles = append(titles, r.Title)
@@ -230,5 +231,42 @@ func TestUnifiedDiff(t *testing.T) {
 	}
 	if d := unifiedDiff("", "x\ny\n"); d != "@@ -1,0 +1,2 @@\n+x\n+y" {
 		t.Errorf("new file diff = %q", d)
+	}
+}
+
+func TestWorkerOwnEditsAndCheckRunWithoutAsking(t *testing.T) {
+	dir := t.TempDir()
+	f := filepath.Join(dir, "a.txt")
+	os.WriteFile(f, []byte("old\n"), 0o644)
+	call := llm.ToolCall{ID: "d1", Name: "delegate", Args: map[string]any{
+		"task": "change a.txt", "files": []any{"a.txt"}, "check": "echo checked",
+	}}
+	p := &fakeProvider{replies: []reply{
+		{calls: []llm.ToolCall{call}},
+		{calls: []llm.ToolCall{
+			{ID: "w1", Name: "edit_file", Args: map[string]any{"path": f, "old_content": "old", "new_content": "new"}},
+			{ID: "w2", Name: "run_command", Args: map[string]any{"command": "echo checked"}},
+			{ID: "w3", Name: "run_command", Args: map[string]any{"command": "echo other"}},
+		}},
+		{tokens: []string{"done"}},
+		{tokens: []string{"ok"}},
+	}}
+	a := New(Options{Provider: p, WorkspaceRoot: dir}) // ask mode
+	a.SetLeadMode(true)
+	var asked []string
+	evs, _ := collect(t, a.Run(context.Background(), user("go")), func(r *ApprovalRequest) {
+		asked = append(asked, r.Call.ID)
+		r.Deny()
+	})
+	done(t, evs)
+	if strings.Join(asked, ",") != "w3" {
+		t.Fatalf("asked for %v, want only the command that isn't the check (w3)", asked)
+	}
+	if b, _ := os.ReadFile(f); string(b) != "new\n" {
+		t.Errorf("file = %q", b)
+	}
+	res := toolResults(p.requests[2])
+	if len(res) != 3 || !strings.Contains(res[1], "checked") {
+		t.Errorf("worker results = %q", res)
 	}
 }

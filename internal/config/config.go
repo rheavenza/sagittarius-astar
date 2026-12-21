@@ -136,6 +136,11 @@ type FileConfig struct {
 	// delegates coding to worker subagents (on the "subagent" client) and
 	// verifies it, making only tiny edits itself. /lead toggles it.
 	LeadMode bool `json:"lead_mode,omitempty"`
+	// LeadWorkersAsk makes worker subagents ask for approval like the main
+	// agent. By default a worker's edits to its own files and its check
+	// command run without asking; its other commands follow the
+	// permission mode.
+	LeadWorkersAsk bool `json:"lead_workers_ask,omitempty"`
 	// Prices overrides the built-in price table (USD per million tokens)
 	// per exact model id, e.g. {"deepseek-v4-pro": {"input": 0.435,
 	// "cached_input": 0.0036, "output": 0.87}}. {} marks a model free.

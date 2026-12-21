@@ -254,7 +254,7 @@ In lead mode the main agent never has to hold large files or long test logs: eac
 
 - Workers are subagents, so they use the `subagent` client below (its own key and model when configured). Phase 1 runs one worker at a time.
 - A worker reads files, edits only the files the lead listed in `files` (writes elsewhere are refused and it says so in its report), and runs commands in the foreground. It can't explore, delegate or start background jobs, and gets 30 rounds.
-- A worker's writes and commands follow the permission mode like the lead's own: in `ask` mode you approve them (the prompt says `worker ·`), in `accept-edits` its edits inside the workspace apply without asking. One checkpoint covers the lead's turn, so `/undo` reverts the workers' changes too.
+- A worker's edits to its own files and its `check` command (exactly as the lead gave it, or `run_checks`) run without asking, in every permission mode: the lead chose both, and one checkpoint covers the lead's turn, so `/undo` reverts the workers' changes too. Destructive commands still ask. Any other command a worker runs follows the permission mode (the prompt says `worker ·`). Set `"lead_workers_ask": true` to make workers ask for everything like the main agent.
 - Plan mode takes precedence: with both on, the agent only plans.
 
 ### Subagents on their own key
